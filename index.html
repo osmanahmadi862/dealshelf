@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://m.media-amazon.com https://images-na.ssl-images-amazon.com https://i5.walmartimages.com https://target.scene7.com; connect-src 'self'; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DealShelf</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="DealShelf">
+  <meta name="theme-color" content="#0f766e">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="./logo.svg" alt="" class="logo" width="32" height="32">
+        <div><div class="name">DealShelf</div><div class="tagline">Amazon US deal research · private to this phone</div></div>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Main">
+        <button role="tab" data-tab="single" class="active">Deal Check</button>
+        <button role="tab" data-tab="finder">Product Finder</button>
+        <button role="tab" data-tab="buy">Buy List <span id="buyCount" class="count"></span></button>
+        <button role="tab" data-tab="settings" class="settings-btn">Settings</button>
+      </nav>
+      <div class="top-right">
+        <div id="keepaStatus" class="pill" title="Keepa is optional. Without it, DealShelf uses prices you record by hand.">Checking Keepa…</div>
+      </div>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <!-- ================= DEAL CHECK ================= -->
+  <main id="tab-single" class="tab-panel">
+    <div class="page-head">
+      <div><h1>Deal Check</h1><p>Look up one product, record its prices and see whether it's worth buying.</p></div>
+    </div>
+
+    <form id="lookupForm" class="lookup card">
+      <label for="lookupInput" class="lookup-label">Amazon US link, ASIN or UPC</label>
+      <div class="lookup-main">
+        <input id="lookupInput" type="text" placeholder="Paste an Amazon link, or type an ASIN (B0…) or UPC" autocomplete="off" spellcheck="false">
+        <button type="submit" class="primary" id="lookupBtn">Check deal</button>
+        <button type="button" id="clearBtn" class="ghost">Clear</button>
+        <button type="button" id="startBarcodeScan" class="ghost" title="Scan a UPC or EAN barcode with your camera">Scan barcode</button>
+      </div>
+      <div id="phoneScanner" class="scanner" hidden>
+        <video id="barcodeVideo" playsinline muted hidden></video>
+        <div class="row"><p id="barcodeMessage" class="muted small"></p><span class="grow"></span><button type="button" id="stopBarcodeScan" hidden>Stop camera</button></div>
+      </div>
+      <div class="lookup-actions" aria-label="Product actions">
+        <button type="button" id="wtbBtn" disabled>Where to buy ↓</button>
+        <button type="button" id="addBuyBtn" disabled>Add to Buy List</button>
+        <button type="button" id="saveBtn" class="ghost" disabled>Save calculation</button>
+        <button type="button" id="refreshBtn" class="ghost" title="Ask Keepa for fresh data now (only when Keepa is connected)" disabled>Refresh from Keepa</button>
+      </div>
+      <details class="lookup-help"><summary>How to check a deal without Keepa</summary><p>Open the listing on Amazon, record the price you see, and enter the FBA fee from Amazon’s Revenue Calculator. Starting from Walmart or Target? Right-click the product page → <b>Send product to DealShelf</b>.</p></details>
+    </form>
+
+    <section id="verifySection" class="card verify" hidden aria-label="Amazon Verification"></section>
+
+    <div class="grid2 deal-grid-main">
+      <section class="col">
+        <div id="productCard" class="card product-card">
+          <p class="muted">Check a product to see its details and recorded prices.</p>
+        </div>
+        <div id="pricesCard" class="card" hidden></div>
+        <div class="card" id="chartCard" hidden>
+          <div class="card-head">
+            <h3 id="chartTitle">Price history</h3>
+            <div class="seg" id="rangeSeg">
+              <button data-days="30">30d</button><button data-days="90" class="active">90d</button><button data-days="180">180d</button><button data-days="365">1y</button>
+            </div>
+          </div>
+          <div id="chart"></div>
+          <div id="priceLog"></div>
+        </div>
+      </section>
+
+      <section class="col">
+        <div class="card result-card" id="resultCard">
+          <h3>Result</h3>
+          <div id="results"><p class="muted">Enter a selling price and product cost to see profit.</p></div>
+        </div>
+
+        <div class="card calc">
+          <div class="card-head">
+            <h3>Your numbers</h3>
+            <div class="legend-src" title="Where each number comes from">
+              <span class="src src-manual" title="Entered or verified by you">Manual</span>
+              <span class="src src-csv" title="From a supplier CSV you imported">Imported</span>
+              <span class="src src-est" title="Calculated estimate — check it">Estimated</span>
+              <span class="src src-keepa" title="From a connected data source">Keepa</span>
+              <span class="src src-default" title="Your default from Settings">Default</span>
+            </div>
+          </div>
+          <div id="defaultsStrip" class="defaults-strip"></div>
+
+          <h4 class="group-title">Selling price &amp; match</h4>
+          <div class="field">
+            <label for="sellRef">Amazon selling price</label>
+            <div class="row">
+              <select id="sellRef">
+                <option value="auto">Latest recorded price (yours, or Keepa if connected)</option>
+                <option value="verified">Amazon price you recorded</option>
+                <option value="buyBox">Keepa: Buy Box</option>
+                <option value="amazon">Keepa: Amazon</option>
+                <option value="newLowest">Keepa: Lowest New</option>
+                <option value="newFba">Keepa: Lowest New FBA</option>
+                <option value="newFbm">Keepa: Lowest New FBM (incl. ship)</option>
+                <option value="bb90">Keepa: Buy Box 90-day average</option>
+                <option value="manual">What-if price (not saved)</option>
+              </select>
+              <input id="sellManual" type="number" min="0" step="0.01" placeholder="$ what-if">
+            </div>
+            <div class="meta" id="sellMeta"></div>
+          </div>
+          <div class="field">
+            <label>Amazon match <span class="muted small">(required for profit)</span></label>
+            <div class="meta" id="matchMeta"></div>
+          </div>
+
+          <h4 class="group-title">Your costs per Amazon unit</h4>
+          <div class="field">
+            <label for="buyCost">Product cost</label>
+            <div class="row"><input id="buyCost" type="number" min="0" step="0.01" placeholder="$ what you pay"></div>
+            <div class="meta" id="buyCostMeta"></div>
+          </div>
+          <div class="field three">
+            <div>
+              <label for="inbound">Ship to Amazon</label>
+              <input id="inbound" type="number" min="0" step="0.01">
+              <div class="meta" id="inboundMeta"></div>
+            </div>
+            <div>
+              <label for="prep">Prep</label>
+              <input id="prep" type="number" min="0" step="0.01">
+              <div class="meta" id="prepMeta"></div>
+            </div>
+            <div>
+              <label for="other">Other</label>
+              <input id="other" type="number" min="0" step="0.01">
+              <div class="meta" id="otherMeta"></div>
+            </div>
+          </div>
+
+          <h4 class="group-title">Amazon fees</h4>
+          <div class="field">
+            <label>Fulfillment</label>
+            <div class="seg" id="modeSeg"><button data-mode="FBA" class="active">FBA (Amazon ships)</button><button data-mode="FBM">FBM (you ship)</button></div>
+          </div>
+          <div class="field" id="fbaFeeField">
+            <label for="feeSource">FBA fulfillment fee</label>
+            <div class="row">
+              <select id="feeSource">
+                <option value="manual">Official estimate you entered (Revenue Calculator)</option>
+                <option value="ratecard">Estimated from the 2026 rate card (needs package size)</option>
+                <option value="keepa">Keepa’s fee for this item</option>
+              </select>
+              <input id="feeManual" type="number" min="0" step="0.01" placeholder="$ fee">
+            </div>
+            <div class="meta" id="feeMeta"></div>
+          </div>
+          <div class="field" id="fbmField" hidden>
+            <label for="fbmShip">Your outbound shipping per order (FBM)</label>
+            <input id="fbmShip" type="number" min="0" step="0.01">
+            <div class="meta" id="fbmMeta"></div>
+          </div>
+          <div class="field">
+            <label for="refPct">Referral fee %</label>
+            <div class="row"><input id="refPct" type="number" min="0" max="50" step="0.1"><span class="muted small">minimum $0.30</span></div>
+            <div class="meta" id="refMeta"></div>
+          </div>
+
+          <h4 class="group-title">Targets</h4>
+          <div class="field three target-fields">
+            <div><label for="dcTargetProfit">Target profit / unit $</label><input id="dcTargetProfit" type="number" min="0" step="0.25"></div>
+            <div><label for="dcTargetRoi">Target ROI %</label><input id="dcTargetRoi" type="number" min="0" step="1"></div>
+            <div><label for="plannedUnits">Planned Amazon units</label><input id="plannedUnits" type="number" min="1" step="1" value="1"></div>
+          </div>
+          <p class="hint">Max buy price meets both targets. Targets are shared with Product Finder and the Buy List; planned units only change the order total.</p>
+        </div>
+
+        <div class="card" id="scenarioCard">
+          <h3>If the Amazon price drops</h3>
+          <div id="scenarios"></div>
+          <div class="row custom-price">
+            <label for="customPrice">Try a price</label>
+            <input id="customPrice" type="number" min="0" step="0.01" placeholder="$">
+            <span id="customOut"></span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Find Where to Buy (for the product above) -->
+    <section id="wtbSection" class="wtb-section" hidden>
+      <div class="section-head">
+        <h2>Find Where to Buy</h2>
+        <p class="muted">Offers for this product, ranked by the <b>delivered cost of one Amazon sellable unit</b>. Anything uncertain (variant, pack size, old price) is marked <span class="review-tag">Needs review</span>.</p>
+      </div>
+      <div id="wtbWalmart" class="card walmart-card"></div>
+      <div id="wtbOffersCard" class="card">
+        <div class="card-head">
+          <h3 id="wtbOffersTitle">Offers</h3>
+          <div class="row">
+            <label class="inline-label" for="wtbSort">Sort by</label>
+            <select id="wtbSort"><option value="total" selected>Delivered cost per Amazon unit (low → high)</option><option value="profit">Profit (high → low)</option><option value="roi">ROI (high → low)</option><option value="checked">Price updated (newest)</option></select>
+            <label class="check"><input type="checkbox" id="wtbTitles" checked> Show name-only matches</label>
+          </div>
+        </div>
+        <div id="wtbCompare"></div>
+        <div class="table-wrap"><table id="wtbTable" class="data"></table></div>
+        <div id="wtbSearch" class="search-links"></div>
+      </div>
+      <details id="wtbAddCard" class="card disclosure-card">
+        <summary><h3>Save an offer from another store</h3><span class="muted small">For stores the extension doesn't read, or to add stock and quantity.</span></summary>
+        <form id="offerForm" class="offer-form">
+          <div><label for="ofStore">Store *</label><input id="ofStore" list="storeList" required placeholder="Walmart"></div>
+          <div class="wide"><label for="ofUrl">Product link</label><input id="ofUrl" type="url" placeholder="https://…"></div>
+          <div><label for="ofPrice">Price for one listing $ *</label><input id="ofPrice" type="number" min="0" step="0.01" required placeholder="$"></div>
+          <div><label for="ofPack">Items in this listing *</label><input id="ofPack" type="number" min="1" step="1" placeholder="1" required></div>
+          <div><label for="ofBuyQty">How many you'll buy</label><input id="ofBuyQty" type="number" min="1" step="1" placeholder="1"></div>
+          <div><label for="ofShip">Shipping per order $</label><input id="ofShip" type="number" min="0" step="0.01" placeholder="0.00"></div>
+          <div><label for="ofTax">Sales tax %</label><input id="ofTax" type="number" min="0" step="0.1"></div>
+          <div><label for="ofStock">Stock</label><select id="ofStock"><option>Unknown</option><option>In stock</option><option>Limited</option><option>Out of stock</option></select></div>
+          <div><label for="ofQty">Qty available (if shown)</label><input id="ofQty" type="number" min="0" step="1"></div>
+          <div><label for="ofBrand">Brand (as shown)</label><input id="ofBrand"></div>
+          <div><label for="ofSize">Size (as shown)</label><input id="ofSize" placeholder="e.g. 24 oz"></div>
+          <div><label for="ofVariant">Variant (flavor/color/scent)</label><input id="ofVariant"></div>
+          <div><label for="ofChecked">Checked at</label><input id="ofChecked" type="datetime-local"></div>
+          <div class="wide"><label for="ofNotes">Notes</label><input id="ofNotes" type="text" placeholder="e.g. clearance, limit 2, in-store only"></div>
+          <div class="wide form-actions"><button class="primary" type="submit">Save offer</button> <span class="muted small" id="ofTaxNote"></span></div>
+        </form>
+        <datalist id="storeList"><option>Walmart</option><option>Target</option><option>Costco</option><option>Sam's Club</option><option>Home Depot</option><option>Lowe's</option><option>Walgreens</option><option>CVS</option><option>Kohl's</option><option>Best Buy</option></datalist>
+      </details>
+    </section>
+  </main>
+
+  <!-- ================= PRODUCT FINDER ================= -->
+  <main id="tab-finder" class="tab-panel" hidden>
+    <div class="page-head">
+      <div><h1>Product Finder</h1><p>Your supplier lists, retailer products and saved checks, ranked by verified profit.</p></div>
+    </div>
+    <div class="subtabs" role="tablist" aria-label="Product Finder">
+      <button role="tab" data-sub="find" class="active">Ranked products</button>
+      <button role="tab" data-sub="review">Review Queue <span id="rqCount" class="count"></span></button>
+      <button role="tab" data-sub="scan">Scan Supplier List</button>
+      <button role="tab" data-sub="import">Supplier lists &amp; import</button>
+      <button role="tab" data-sub="saved">Saved calculations <span id="savedCount" class="count"></span></button>
+    </div>
+
+    <section class="subpanel" id="sub-find">
+      <div id="finderSummary" class="scan-summary"></div>
+      <div class="card filters-card">
+        <div class="filters">
+          <div class="wide"><label for="fq">Search</label><input id="fq" type="search" placeholder="Name, brand, ASIN or UPC"></div>
+          <div><label for="fstatus">Status</label><select id="fstatus"><option value="">All products</option><option value="ranked">Ranked deals</option><option value="meets">Meets my target</option><option value="review">Needs review</option><option value="missing">Missing data</option><option value="recheck">Prices to recheck</option><option value="notmatch">Not a match</option></select></div>
+          <div><label for="fmissing">Missing information</label><select id="fmissing"><option value="">Don't filter</option><option value="any">Anything missing</option><option value="Amazon price">Amazon price</option><option value="source cost">Source cost</option><option value="FBA fee">FBA fee</option><option value="Amazon listing">Amazon listing (ASIN)</option><option value="match">Match not confirmed</option></select></div>
+          <div><label for="fcat">Category</label><select id="fcat"><option value="">All categories</option></select></div>
+          <div><label for="fsort">Sort by</label><select id="fsort"><option value="best">Best first</option><option value="profit">Profit</option><option value="roi">ROI</option><option value="cost">Lowest source cost</option><option value="sell">Amazon price</option><option value="checked">Recently checked</option><option value="title">Name</option></select></div>
+        </div>
+        <details class="more-filters">
+          <summary>More filters</summary>
+          <div class="filters">
+            <div><label for="fpmin">Amazon price $</label><div class="row tight"><input id="fpmin" type="number" min="0" step="1" placeholder="min"><input id="fpmax" type="number" min="0" step="1" placeholder="max"></div></div>
+            <div><label for="fprofit">Min profit $</label><input id="fprofit" type="number" step="0.5"></div>
+            <div><label for="froi">Min ROI %</label><input id="froi" type="number" step="5"></div>
+            <div><label for="fcmax">Max source cost $</label><input id="fcmax" type="number" min="0" step="0.5" placeholder="any"></div>
+            <div><label for="fsrc">Store / supplier</label><select id="fsrc"><option value="">All stores &amp; suppliers</option></select></div>
+            <div><label for="fmatch">Amazon match</label><select id="fmatch"><option value="">Any status</option><option value="confirmed">Confirmed</option><option value="review">Needs review</option><option value="notfound">Not found</option><option value="notmatch">Not a match</option></select></div>
+            <div><label for="ffresh">Price freshness</label><select id="ffresh"><option value="">Any age</option><option value="fresh">Both prices recent</option><option value="stale">Needs recheck</option></select></div>
+            <div><label for="fpsrc">Amazon price from</label><select id="fpsrc"><option value="">Any source</option><option value="manual">Checked by me</option><option value="keepa">A provider (Keepa)</option><option value="csv">Supplier list</option><option value="none">No Amazon price</option></select></div>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="fhasPrice"> Only with an Amazon price</label>
+              <label class="check"><input type="checkbox" id="fmeets"> Meets my target</label>
+            </div>
+          </div>
+        </details>
+        <div class="finder-bar">
+          <div class="finder-info"><b id="finderCount"></b> <span id="finderSources" class="muted small"></span></div>
+          <div class="row">
+            <button type="button" id="finderReset" class="ghost">Clear filters</button>
+            <button type="button" id="finderKeepa" hidden>Look up missing on Keepa</button>
+            <button type="button" id="finderExport">Export CSV</button>
+            <button type="button" id="scanOpen">Scan Supplier List</button>
+          </div>
+        </div>
+      </div>
+      <div class="card flush">
+        <div class="table-wrap"><table id="finderTable" class="data finder-table"></table></div>
+      </div>
+    </section>
+
+    <section class="subpanel" id="sub-review" hidden>
+      <div class="card">
+        <div class="card-head">
+          <div><h3>Review Queue</h3><p class="muted small">Retailer products from Walmart or Target. A product is ranked only after <b>you</b> confirm its Amazon match.</p></div>
+          <div class="row">
+            <label for="rqShow" class="inline-label">Show</label>
+            <select id="rqShow"><option value="needs">Needs attention</option><option value="all">All retailer products</option><option value="confirmed">Confirmed</option><option value="review">Needs review</option><option value="notfound">Not found</option><option value="notmatch">Not a match</option></select>
+            <input id="rqQ" type="search" placeholder="Search name, UPC, ASIN, store" aria-label="Search retailer products">
+          </div>
+        </div>
+        <div id="rqSummary" class="scan-summary"></div>
+        <details class="rq-add"><summary>Add a retailer product by hand (without the extension)</summary>
+          <form id="rqAddForm" class="row wrap">
+            <input name="url" type="url" placeholder="Walmart or Target product link" required class="grow-input">
+            <input name="title" placeholder="Exact product title">
+            <input name="upc" placeholder="UPC (if shown)" inputmode="numeric" maxlength="14">
+            <input name="price" type="number" min="0" step="0.01" placeholder="Price $">
+            <button type="submit" class="primary">Add and verify</button>
+          </form>
+        </details>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Confirmed deals, ranked</h3>
+          <div class="row"><label for="rqSort" class="inline-label">Rank by</label><select id="rqSort"><option value="profit">Profit</option><option value="roi">ROI</option><option value="cost">Delivered cost</option></select></div></div>
+        <div id="rqRanked"></div>
+      </div>
+      <div id="rqItems"></div>
+    </section>
+
+    <section class="subpanel" id="sub-scan" hidden>
+      <div class="card" id="scanCard">
+        <div class="card-head">
+          <div><h3>Scan Supplier List</h3><p class="muted small">Matches each row to your saved Amazon products by UPC or ASIN and prices it with your recorded prices and fees. Nothing is looked up online.</p></div>
+        </div>
+        <div class="toolbar">
+          <label for="scanList" class="inline-label">Supplier list</label>
+          <select id="scanList"></select>
+          <button id="scanRun" class="primary">Scan</button>
+          <button class="ghost" id="scanUpload">Import a new CSV…</button>
+        </div>
+        <div id="scanBody" hidden>
+          <div id="scanSummary" class="scan-summary"></div>
+          <div class="toolbar scan-tools">
+            <label for="scanShow" class="inline-label">Show</label>
+            <select id="scanShow">
+              <option value="all">All rows</option>
+              <option value="ready">Ready deals (no flags)</option>
+              <option value="review">Review queue (any flag)</option>
+              <option value="price">Missing Amazon price</option>
+              <option value="fee">Missing FBA fee</option>
+              <option value="match">Uncertain match</option>
+              <option value="stale">Recheck prices (old)</option>
+              <option value="none">Not matched</option>
+            </select>
+            <label class="check"><input type="checkbox" id="scanMeets"> Meets my target</label>
+            <input id="scanQ" type="search" placeholder="Search name, ASIN or UPC" aria-label="Search scan results">
+            <span class="grow"></span>
+            <button id="scanExport">Export scan CSV</button>
+          </div>
+          <div class="table-wrap"><table id="scanTable" class="data scan-table"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="subpanel" id="sub-import" hidden>
+      <div class="card">
+        <div class="card-head"><div><h3>Import a supplier CSV</h3>
+          <p class="muted small">Needs an <b>ASIN</b>, <b>UPC/EAN</b> or product name, plus a <b>unit cost</b> or a <b>case price + case quantity</b>. UPCs keep their leading zeros.</p></div>
+          <a href="./sample-supplier.csv" download class="btn">Download a sample CSV</a></div>
+        <label class="drop" id="drop">
+          <input type="file" id="csvFile" accept=".csv,text/csv">
+          <span><b>Drop a CSV here</b> or click to choose a file</span>
+        </label>
+        <div id="csvMapping" hidden></div>
+      </div>
+      <div class="card" id="csvResultsCard" hidden>
+        <div class="card-head">
+          <h3 id="csvResultsTitle">Keepa results</h3>
+          <div class="row">
+            <label class="check"><input type="checkbox" id="onlyProfitable"> Profitable only</label>
+            <label class="inline-label" for="minRoi">Min ROI %</label><input type="number" id="minRoi" step="1" class="w-small">
+            <button id="exportCsv">Export results CSV</button>
+          </div>
+        </div>
+        <div id="csvProgress" class="muted"></div>
+        <div class="table-wrap"><table id="csvTable" class="data"></table></div>
+        <p class="hint">Uses your default ship/prep/other costs from Settings. Click a row to open it in Deal Check.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><h3>Saved supplier lists</h3><p class="muted small">Stored in the <code>data</code> folder. Used by Product Finder, Scan Supplier List and Find Where to Buy.</p></div></div>
+        <div class="table-wrap"><table id="listsTable" class="data"></table></div>
+      </div>
+    </section>
+
+    <section class="subpanel" id="sub-saved" hidden>
+      <div class="card">
+        <div class="card-head"><div><h3>Saved calculations</h3><p class="muted small">Deal Check calculations you saved, kept in this browser. Prices are from when you saved them.</p></div></div>
+        <div class="table-wrap"><table id="savedTable" class="data"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= BUY LIST ================= -->
+  <main id="tab-buy" class="tab-panel" hidden>
+    <div class="page-head">
+      <div><h1>Buy List</h1><p>Before ordering: update both prices, recalculate and tick the checklist. <b>Ready to buy</b> needs all checks ticked.</p></div>
+      <div class="row"><button id="buyExport">Export CSV</button><button id="buyOrder" class="primary" disabled>Preview order</button></div>
+    </div>
+    <div class="card toolbar-card">
+      <div class="toolbar">
+        <label for="buyShow" class="inline-label">Show</label>
+        <select id="buyShow">
+          <option value="all">All deals</option>
+          <option value="review">Review</option>
+          <option value="ready">Ready to buy</option>
+          <option value="stale">Recheck prices (old)</option>
+          <option value="skip">Skip</option>
+        </select>
+        <input id="buyQ" type="search" placeholder="Search name, ASIN or store" aria-label="Search the Buy List">
+      </div>
+      <div id="buySummary" class="scan-summary"></div>
+    </div>
+    <div id="buyItems"></div>
+
+    <section id="tbCard" class="section-block">
+      <div class="section-head split">
+        <div><h2>Test Buy Tracker</h2><p class="muted">Record what a small test order really earned (paid, sold, fees, refunds), then decide: Reorder, Watch or Skip.</p></div>
+        <div class="row"><span id="tbSummary" class="muted small"></span><button type="button" id="tbNew" class="primary">New test buy</button></div>
+      </div>
+    </section>
+    <div id="tbItems"></div>
+  </main>
+
+  <!-- ================= SETTINGS ================= -->
+  <main id="tab-settings" class="tab-panel" hidden>
+    <div class="page-head">
+      <div><h1>Settings</h1><p>Targets, default costs and data sources. Saved on this computer and applied everywhere.</p></div>
+    </div>
+    <div class="grid2 settings-grid">
+      <section class="col">
+        <div class="card">
+          <h3>Profit target</h3>
+          <div class="field three">
+            <div><label for="setTargetProfit">Min profit / unit $</label><input id="setTargetProfit" type="number" min="0" step="0.25"></div>
+            <div><label for="setTargetRoi">Min ROI %</label><input id="setTargetRoi" type="number" min="0" step="1"></div>
+            <div><label for="setTax">Sales tax on retail buys %</label><input id="setTax" type="number" min="0" step="0.1"></div>
+          </div>
+          <div class="field three">
+            <div><label for="setStaleDays">Recheck prices after (days)</label><input id="setStaleDays" type="number" min="1" step="1"></div>
+            <div><label for="setBudget">Buying budget $</label><input id="setBudget" type="number" min="0" step="10" placeholder="No limit"></div>
+          </div>
+          <p class="hint">Max buy price is the most you can pay per Amazon unit and still meet both targets. Sales tax applies to retailer offers, not wholesale lists. Older prices get a <b>Recheck</b> flag; the budget is compared with your Ready to buy deals.</p>
+        </div>
+        <div class="card">
+          <h3>Default costs <span class="src src-default">Default</span></h3>
+          <p class="muted small">Used when you haven't typed a value for a product.</p>
+          <div class="field three">
+            <div><label for="setInbound">Ship to Amazon</label><input id="setInbound" type="number" min="0" step="0.01"></div>
+            <div><label for="setInboundUnit">per</label><select id="setInboundUnit"><option value="lb">lb (uses item weight)</option><option value="unit">unit</option></select></div>
+            <div><label for="setPrep">Prep / unit</label><input id="setPrep" type="number" min="0" step="0.01"></div>
+          </div>
+          <div class="field three">
+            <div><label for="setOther">Other / unit</label><input id="setOther" type="number" min="0" step="0.01"></div>
+            <div><label for="setFbm">FBM shipping / order</label><input id="setFbm" type="number" min="0" step="0.01"></div>
+            <div><label for="setRefPct">Referral % if unknown</label><input id="setRefPct" type="number" min="0" step="0.1"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Fee estimates</h3>
+          <label class="check"><input type="checkbox" id="setFuel"> Add 3.5% fuel &amp; logistics surcharge to rate-card estimates (since Apr 17 2026)</label>
+          <div class="field">
+            <label for="setPeak">Holiday peak add-on (Oct 15 – Jan 14, ≈ $0.32/unit average)</label>
+            <select id="setPeak"><option value="auto">Automatic by date</option><option value="on">Always add</option><option value="off">Never add</option></select>
+          </div>
+          <p class="hint" id="rateCardInfo"></p>
+        </div>
+        <div class="card laptop-only" id="webCard">
+          <h3>Use DealShelf from your browser</h3>
+          <p class="row"><a id="bookmarklet" class="btn primary" href="#">Send to DealShelf</a> <span class="muted small">Drag this to your bookmarks bar, then click it on any Amazon product page.</span></p>
+          <ul class="tips">
+            <li><b>Paste anywhere:</b> on Deal Check, press Ctrl+V with an Amazon link copied. Press <b>/</b> to jump to the search box.</li>
+            <li><b>Link straight to a product:</b> <code id="deepLinkEx"></code></li>
+            <li><b>Install as an app:</b> Edge or Chrome menu → <i>Apps</i> → <i>Install DealShelf</i>. Start <code>start-dashboard.cmd</code> first.</li>
+          </ul>
+        </div>
+      </section>
+      <section class="col">
+        <div class="card" id="dataCard">
+          <h3>Your data</h3>
+          <p id="dataInfo" class="muted small"></p>
+          <p class="phone-only phone-note">This is the <b>DealShelf phone app</b>. It works without a computer or internet connection after the first visit. To bring your computer's data here: on the computer, open DealShelf → Settings → <b>Save a backup file</b>, send the file to this phone (email, cloud drive or cable), then tap <b>Restore from a backup file</b> below. Do the same the other way to move data back.</p>
+          <div class="row">
+            <button type="button" id="backupExport" class="primary">Save a backup file</button>
+            <button type="button" id="backupImport">Restore from a backup file…</button>
+            <input type="file" id="backupFile" accept=".json,application/json" hidden>
+          </div>
+          <p class="hint">The backup has your products, prices, supplier lists, retailer products, Buy List, test buys and settings. It stays where you save it. Restoring replaces the data here, after first downloading a copy of it.</p>
+        </div>
+        <div class="card phone-only">
+          <h3>Not available in the phone app</h3>
+          <p class="muted small">These need DealShelf running on a computer (start-dashboard.cmd). The phone never pretends to have them:</p>
+          <ul class="tips">
+            <li><b>Keepa</b> automatic prices, history, sales rank and demand. Record the Amazon price you see instead.</li>
+            <li><b>UPCitemdb</b> free retailer lookup in Find Where to Buy. The Walmart and Target search buttons still work.</li>
+            <li><b>Edge extension</b> (right-click → Send product to DealShelf). Add retailer products by hand in Product Finder → Review Queue.</li>
+            <li>Opening <b>amzn.to / a.co</b> short links. Paste the full amazon.com address.</li>
+          </ul>
+        </div>
+        <div class="card laptop-only">
+          <h3>Keepa API key <span class="muted small">(optional)</span></h3>
+          <p class="muted small">Saved to <code>.env</code> on this computer and used only by the local server. It is never sent to this page.</p>
+          <div id="keyState" class="meta"></div>
+          <form id="keyForm" class="row">
+            <input id="keyInput" type="password" placeholder="Paste your Keepa API key" autocomplete="off" spellcheck="false" class="grow-input">
+            <button class="primary" type="submit">Test &amp; save</button>
+            <button type="button" id="keyRemove" class="ghost">Remove</button>
+          </form>
+          <p class="hint">Needs a paid Keepa API plan (keepa.com → API). DealShelf works fully without it.</p>
+        </div>
+        <div class="card laptop-only">
+          <h3>Keepa lookups</h3>
+          <label class="check"><input type="checkbox" id="setBuybox"> Include Buy Box price &amp; history (≈2 extra tokens per product)</label>
+          <div class="field">
+            <label for="setDays">History to download</label>
+            <select id="setDays"><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option></select>
+          </div>
+        </div>
+        <div class="card laptop-only" id="upcDbCard">
+          <h3>Retailer lookup <span class="src src-upcitemdb">UPCitemdb</span> <span class="muted small">(free, optional)</span></h3>
+          <label class="check"><input type="checkbox" id="setUpcDb"> Use the free UPCitemdb lookup in Find Where to Buy</label>
+          <div id="upcDbState" class="meta"></div>
+          <details class="facts">
+            <summary>What UPCitemdb gives you, and its limits</summary>
+            <table class="data upc-facts">
+              <tr><td><b>Cost</b></td><td>Free “Explorer” plan: no sign-up, no key, no card. DealShelf never uses UPCitemdb’s paid plans ($99/month and up) and will ask before anything that costs money.</td></tr>
+              <tr><td><b>Limit</b></td><td>100 lookups a day, counted by UPCitemdb per internet connection, plus a short burst limit. Each answer is cached on this computer for 7 days.</td></tr>
+              <tr><td><b>What you get</b></td><td>From a UPC: product name, brand, pictures, and store offers it has seen with price, shipping and the date it last saw that price. Without a UPC you can search by name.</td></tr>
+              <tr><td><b>Limits to know</b></td><td>Prices are “last seen”, often weeks or years old, and many products or stores are missing. Its offers are shown as <b>leads to check</b>, never as confirmed prices. It can't look up an Amazon ASIN.</td></tr>
+              <tr><td><b>Privacy</b></td><td>Only the UPC or product name you search is sent. Nothing about you, your costs or your lists.</td></tr>
+            </table>
+          </details>
+        </div>
+      </section>
+    </div>
+    <div class="card">
+      <div class="card-head"><div><h3>Data sources</h3><p class="muted small">Where each number in DealShelf comes from, and whether that source is connected.</p></div></div>
+      <div id="sourcesInfo" class="table-wrap"></div>
+    </div>
+  </main>
+
+  <dialog id="itemDialog">
+    <form id="itemForm" method="dialog">
+      <h3>Amazon listing details</h3>
+      <p class="muted small">Check these on the Amazon listing so you compare the exact item. Anything you change here is labelled Manual.</p>
+      <div class="dlg-grid">
+        <div><label for="idAsin">ASIN *</label><input id="idAsin" required placeholder="B0XXXXXXXX" spellcheck="false"></div>
+        <div><label for="idUpc">UPC/EAN (comma separated)</label><input id="idUpc" spellcheck="false"></div>
+        <div class="wide"><label for="idTitle">Title</label><input id="idTitle"></div>
+        <div><label for="idBrand">Brand</label><input id="idBrand"></div>
+        <div><label for="idSize">Size</label><input id="idSize" placeholder="e.g. 12 fl oz"></div>
+        <div><label for="idVariant">Variant (flavor/color/scent)</label><input id="idVariant"></div>
+        <div><label for="idPack">Pack count</label><input id="idPack" type="number" min="1" step="1"></div>
+        <div><label for="idCat">Category</label><input id="idCat" list="catList"></div>
+        <div><label for="idPrice">Amazon price you see now $</label><input id="idPrice" type="number" min="0" step="0.01"></div>
+        <div><label for="idFee">FBA fee $ (Revenue Calculator)</label><input id="idFee" type="number" min="0" step="0.01"></div>
+        <div><label for="idRef">Referral fee %</label><input id="idRef" type="number" min="0" step="0.1"></div>
+        <div><label for="idWeight">Shipping weight (lb)</label><input id="idWeight" type="number" min="0" step="0.01"></div>
+        <div class="wide"><label for="idImage">Picture link (optional)</label><input id="idImage" type="url" placeholder="https://m.media-amazon.com/images/… (right-click the picture → Copy image address)" spellcheck="false"></div>
+      </div>
+      <p class="hint" id="idHint"></p>
+      <div class="row dlg-actions">
+        <a id="idOpenAmazon" class="btn" target="_blank" rel="noopener noreferrer">Open on Amazon ↗</a>
+        <a id="idSearchAmazon" class="btn" target="_blank" rel="noopener noreferrer">Search Amazon ↗</a>
+        <span class="grow"></span>
+        <button type="button" id="idCancel" class="ghost">Cancel</button>
+        <button type="submit" id="idSave" class="primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <datalist id="catList"></datalist>
+
+  <!-- Check a supplier row against the Amazon listing (pack counts, brand, size, variant). -->
+  <dialog id="matchDialog" class="wide-dlg">
+    <form id="mdForm" method="dialog">
+      <h3>Check this match</h3>
+      <p class="muted small">Compare the two items. Confirm only if they're the same product — brand, size and variant — and the pack counts are right.</p>
+      <div class="compare">
+        <section class="side"><h4>Amazon listing</h4><div id="mdAmazon"></div></section>
+        <section class="side"><h4>Supplier item</h4><div id="mdSupplier"></div></section>
+      </div>
+      <div id="mdIssues"></div>
+      <div class="dlg-grid">
+        <div><label for="mdAmzPack">Amazon pack count *</label><input id="mdAmzPack" type="number" min="1" step="1"><span class="fld-src">Items in one Amazon listing. Saved to the Amazon details.</span></div>
+        <div><label for="mdSupPack">Supplier pack count *</label><input id="mdSupPack" type="number" min="1" step="1"><span class="fld-src">Items in one supplier unit (not the whole case).</span></div>
+        <div class="wide" id="mdMath"></div>
+      </div>
+      <label class="check confirm"><input type="checkbox" id="mdConfirm"> Same product: brand, size and variant (flavor/color/scent) match.</label>
+      <p class="hint neg" id="mdErr"></p>
+      <div class="row dlg-actions">
+        <a id="mdOpenAmazon" class="btn" target="_blank" rel="noopener noreferrer">Open on Amazon ↗</a>
+        <a id="mdOpenSupplier" class="btn" target="_blank" rel="noopener noreferrer">Open supplier page ↗</a>
+        <span class="grow"></span>
+        <button type="button" id="mdReject" class="ghost">Not a match</button>
+        <button type="button" id="mdCancel" class="ghost">Cancel</button>
+        <button type="submit" class="primary">Confirm match</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Offer sent from a Walmart/Target page by the Edge extension: confirm before saving. -->
+  <dialog id="orderDialog" class="wide-dlg order-dlg">
+    <form id="odForm" method="dialog">
+      <h3 id="odHead">Order preview</h3>
+      <p class="muted small">Deals from one supplier, priced as one order. Shipping and the order discount are applied once and split across the deals by their share of the goods. Change the Amazon units to buy, then save. Nothing is ordered for you.</p>
+      <div class="field three">
+        <div><label for="odShip">Shipping for the whole order $</label><input id="odShip" type="number" min="0" step="0.01"></div>
+        <div><label for="odDisc">Order discount $</label><input id="odDisc" type="number" min="0" step="0.01" placeholder="none"></div>
+        <div><label for="odDiscPct">Order discount %</label><input id="odDiscPct" type="number" min="0" max="100" step="0.1" placeholder="none"></div>
+      </div>
+      <div id="odTable" class="table-wrap"></div>
+      <div id="odTotals"></div>
+      <p class="hint">Discounts come off the goods before sales tax. Each deal's sales tax % comes from its own card.</p>
+      <div class="row" style="justify-content:flex-end;margin-top:10px">
+        <button id="odCancel" type="button">Cancel</button>
+        <button id="odSave" type="button" class="primary">Save as one order</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="offerDialog" class="wide-dlg">
+    <form id="rvForm" method="dialog">
+      <h3 id="rvHead">Review retailer offer</h3>
+      <p class="muted small" id="rvIntro"></p>
+      <div class="compare">
+        <section class="side">
+          <h4>Retailer page</h4>
+          <div id="rvRetailer"></div>
+        </section>
+        <section class="side">
+          <h4>Amazon product it goes with</h4>
+          <div class="row tight"><select id="rvAsinSel"></select><input id="rvAsinOther" placeholder="or type an ASIN" spellcheck="false" maxlength="10"></div>
+          <div id="rvAmazon"></div>
+        </section>
+      </div>
+      <div id="rvMatch" class="match-box"></div>
+      <div class="dlg-grid">
+        <div><label for="rvStore">Store</label><input id="rvStore" list="storeList"><span class="fld-src" id="rvStoreSrc"></span></div>
+        <div class="wide"><label for="rvUrl">Product link</label><input id="rvUrl" type="url" placeholder="https://…"><span class="fld-src" id="rvUrlSrc"></span></div>
+        <div><label for="rvPrice">Price $ *</label><input id="rvPrice" type="number" min="0" step="0.01"><span class="fld-src" id="rvPriceSrc"></span></div>
+        <div><label for="rvShip">Shipping per order $</label><input id="rvShip" type="number" min="0" step="0.01" placeholder="0.00"></div>
+        <div><label for="rvPack">Items in this listing *</label><input id="rvPack" type="number" min="1" step="1"><span class="fld-src" id="rvPackSrc"></span></div>
+        <div><label for="rvStock">Stock</label><select id="rvStock"><option>Unknown</option><option>In stock</option><option>Limited</option><option>Out of stock</option></select><span class="fld-src" id="rvStockSrc"></span></div>
+        <div><label for="rvQty">Qty available (if shown)</label><input id="rvQty" type="number" min="0" step="1"></div>
+        <div class="wide"><label for="rvNotes">Notes</label><input id="rvNotes" placeholder="e.g. clearance, limit 2, in-store only"></div>
+      </div>
+      <div id="rvCalc" class="rv-calc"></div>
+      <label class="check confirm"><input type="checkbox" id="rvConfirm"> I checked the price, the pack count, and that this is the same product as the Amazon listing (brand, size, flavor/color, count).</label>
+      <label class="check" id="rvUpcWrap" hidden><input type="checkbox" id="rvAddUpc"> <span id="rvAddUpcTxt"></span></label>
+      <p class="hint neg" id="rvErr"></p>
+      <div class="row dlg-actions">
+        <a id="rvOpenRetailer" class="btn" target="_blank" rel="noopener noreferrer">Open retailer page ↗</a>
+        <button type="button" id="rvEditAmazon">Record Amazon price / details…</button>
+        <span class="grow"></span>
+        <button type="button" id="rvCancel" class="ghost">Cancel</button>
+        <button type="submit" id="rvSave" class="primary">Save offer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="foot muted">DealShelf gives estimates only. Amazon fees vary by category and change over time; confirm in Seller Central's Revenue Calculator, and check you're allowed to sell the item, before buying inventory.</footer>
+
+  <script src="./phone-api.js"></script>
+  <script src="./fees.js"></script>
+  <script src="./sourcing-core.js"></script>
+  <script src="./chart.js"></script>
+  <script src="./app.js"></script>
+  <script src="./sourcing.js"></script>
+  <script src="./verify.js"></script>
+  <script src="./buylist.js"></script>
+  <script src="./barcode.js"></script>
+  <script src="./backup.js"></script>
+</body>
+</html>

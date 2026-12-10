@@ -1,0 +1,4 @@
+Item Name,ASIN,UPC,Brand,Size,Variant,Pack Count,Case Qty,Case Price,Unit Cost,Category,Link,Stock,Store,Price Date
+Example lotion (replace with your list),B0XXXXXXX1,,Example Brand,16 oz,Unscented,1,12,96.00,,Beauty,https://www.example.com/lotion,In stock,Example Wholesale,2026-12-01
+Example soap by UPC (keeps the leading zero),,012345678905,Example Brand,7.5 oz,Lavender,1,,,3.25,Beauty,https://www.example.com/soap,In stock,Example Wholesale,2026-12-01
+Example snack 2-pack,,,Example Foods,1 oz,Sea Salt,2,24,54.00,,Grocery,,Limited,Example Wholesale,

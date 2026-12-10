@@ -1,0 +1,767 @@
+// DealShelf: Walmart/Target products (sent by the DealShelf Link extension or added by hand), the Amazon
+// Verification panel, and the Review Queue. Saved in data/retail-items.json on this computer.
+// Rules: a retailer product never borrows the ASIN of the product you were looking at before; an ASIN you
+// type, a search link, a saved UPC or a Keepa result is only a *possible* match ("Needs review") until you
+// click "Confirm this match" yourself. Profit is shown only for confirmed matches with every number present.
+(function () {
+  'use strict';
+  const A = window.APD;
+  const { $, esc, money, pctFmt, signCls, nowIso, fmtTime, badge, num, Store } = A;
+  const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const safeUrl = (u) => (u && /^https:\/\//i.test(u) ? u : null);
+  const staleDays = () => A.settings().staleDays || 7;
+  const ACTIVE_KEY = 'apd:verifyActive';
+  const ACTIVE_HOURS = 12;
+  const V = { sel: null, keepaBusy: false, keepaMsg: null, edit: false };
+  const ST = Core.MATCH_STATUS;
+  const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const byId = (id) => (Store.retail || []).find((x) => x.id === id) || null;
+  const unavail = (why) => `<span class="unavail" title="${esc(why || 'No source has this value')}">Unavailable</span>`;
+  const unavailShow = (why) => `<span class="unavail">Unavailable</span> <span class="sub muted">${esc(why)}</span>`;
+  const RC_URL = 'https://sellercentral.amazon.com/revcal';
+
+  // ---------- which retailer product is open in the Verification panel ----------
+  function activeItem() {
+    let a = null;
+    try { a = JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null'); } catch { /* ignore */ }
+    if (!a || !a.id) return null;
+    if (Date.now() - Date.parse(a.at) > ACTIVE_HOURS * 3600e3) return null;
+    return byId(a.id);
+  }
+  function setActive(id) {
+    if (id) localStorage.setItem(ACTIVE_KEY, JSON.stringify({ id, at: nowIso() }));
+    else localStorage.removeItem(ACTIVE_KEY);
+    V.sel = null; V.keepaMsg = null; V.edit = false;
+  }
+
+  // ---------- saving retailer products ----------
+  const DESC = ['title', 'image', 'brand', 'model', 'upc', 'ean', 'gtin', 'sku', 'size', 'color', 'variant', 'packCount'];
+  function priceSrcOf(it) { return it.fieldSrc && it.fieldSrc.price === 'you' ? 'manual' : 'page'; }
+  function addRetailPrice(it, value, at, src) {
+    it.price = value;
+    it.checkedAt = at;
+    it.fieldSrc.price = src === 'manual' ? 'you' : 'page';
+    it.history = Core.addPriceCheck(it.history, { value, at, src, url: it.url, id: it.itemId || Core.retailCode(it) || null, store: it.store });
+  }
+  // Same store and item number (or the same link) = the same product: update it instead of adding another.
+  function upsertRetail(d) {
+    Store.retail = Store.retail || [];
+    let it = Store.retail.find((x) => x.store === d.store && ((d.itemId && x.itemId === d.itemId) || (d.url && x.url === d.url)));
+    const isNew = !it;
+    if (!it) {
+      it = { id: newId('R'), createdAt: nowIso(), fieldSrc: {}, candidates: [], match: {}, history: [], shipping: null };
+      Store.retail.push(it);
+    }
+    it.fieldSrc = it.fieldSrc || {};
+    for (const k of ['store', 'url', 'itemId']) if (d[k]) it[k] = d[k];
+    for (const f of DESC) if (d[f] != null && it.fieldSrc[f] !== 'you') { it[f] = d[f]; it.fieldSrc[f] = 'page'; }
+    // What the page shows right now: price, sale/original price, stock and quantity.
+    it.salePrice = d.salePrice; it.originalPrice = d.originalPrice;
+    if (d.availability) it.availability = d.availability;
+    it.qty = d.qty != null ? d.qty : it.qty != null && !isNew ? it.qty : null;
+    it.readAt = d.readAt;
+    it.readError = d.readError || null;
+    if (d.price != null) addRetailPrice(it, d.price, d.readAt, 'page');
+    it.updatedAt = nowIso();
+    addSavedUpcCandidate(it);
+    syncOffer(it);
+    return { it, isNew };
+  }
+  // A saved Amazon product with the same UPC is offered as a possible match (still Needs review).
+  function addSavedUpcCandidate(it) {
+    const code = Core.retailCode(it);
+    const saved = code ? Store.itemByCode(code) : null;
+    if (saved && saved.asin) addCandidate(it, saved.asin, 'saved-upc');
+  }
+  function addCandidate(it, asin, src) {
+    it.candidates = it.candidates || [];
+    const c = it.candidates.find((x) => x.asin === asin);
+    if (c) { if (src === 'amazon-page' || src === 'you') { c.src = c.src === 'saved-upc' ? src : c.src; } return c; }
+    const n = { asin, src, addedAt: nowIso() };
+    it.candidates.push(n);
+    return n;
+  }
+  function saveRetail() { Store.save('retail-items'); }
+
+  // Amazon details you sent from an Amazon page, saved to the Amazon product (never over what you typed).
+  function saveAmazonRead(a) {
+    const it = A.ensureItem(a.asin);
+    it.fieldSrc = it.fieldSrc || {};
+    for (const f of ['title', 'brand', 'model', 'size', 'color', 'variant', 'packCount', 'image', 'category']) {
+      if (a[f] != null && it.fieldSrc[f] !== 'manual') { it[f] = a[f]; it.fieldSrc[f] = 'amazon-page'; }
+    }
+    if (a.upc) { it.upcs = Core.uniqCodes([...(it.upcs || []), a.upc]); it.fieldSrc = it.fieldSrc || {}; it.fieldSrc.upcs = 'amazon-page'; }
+    it.amazonPage = { at: a.readAt, availability: a.availability || null };
+    if (a.price) Core.addPriceHistory(it, a.price, a.readAt, 'manual', 'Read from the Amazon page you opened');
+    it.updatedAt = nowIso();
+    Store.save('amazon-items');
+    return it;
+  }
+
+  // ---------- the confirmed match becomes a retailer offer for that ASIN ----------
+  function syncOffer(it) {
+    const st = Core.retailStatus(it);
+    let f = it.offerId ? Store.offers.find((o) => o.id === it.offerId) : Store.offers.find((o) => o.retailId === it.id);
+    if (st !== 'confirmed') {
+      if (f && f.matchConfirmedAt) { f.matchConfirmedAt = null; f.updatedAt = nowIso(); Store.save('offers'); }
+      return f || null;
+    }
+    const m = it.match;
+    const p = A.productFor(m.asin);
+    if (!f) {
+      f = { id: newId('O'), createdAt: nowIso(), source: 'extension', retailId: it.id, buyQty: 1, taxPct: A.settings().taxPct || 0 };
+      Store.offers.push(f);
+    }
+    const code = Core.retailCode(it);
+    Object.assign(f, {
+      asin: m.asin, upcs: code ? [code] : [], title: (p && p.title) || it.title, retailerTitle: it.title, store: it.store, url: it.url,
+      brand: it.brand, size: it.size, variant: [it.color, it.variant].filter(Boolean).join(', ') || null, packCount: m.retailPack,
+      price: it.price, shipping: it.shipping || 0, shippingEntered: it.shipping != null, stock: it.availability || 'Unknown', qty: it.qty,
+      image: it.image, checkedAt: it.checkedAt || it.readAt, priceSrc: priceSrcOf(it), matchConfirmedAt: m.at,
+      history: it.history, updatedAt: nowIso(),
+    });
+    if (it.store === 'Walmart') f.walmartId = it.itemId; else if (it.store === 'Target') f.targetId = it.itemId;
+    it.offerId = f.id;
+    Store.save('offers');
+    return f;
+  }
+
+  // Profit for a confirmed retailer product: the same numbers as its row in Where to Buy.
+  function retailDeal(it) {
+    if (Core.retailStatus(it) !== 'confirmed' || !it.offerId) return null;
+    const p = A.productFor(it.match.asin);
+    if (!p || !A.offerRowsFor) return null;
+    const x = A.offerRowsFor(p).find((r) => r.o.id === it.offerId);
+    if (!x) return null;
+    const r = x.r;
+    const ok = Boolean(r && r.verdictReady);
+    return { p, x, r, ok, buyCost: x.buyCost, profit: ok ? r.now.profit : null, roi: ok ? r.now.roi : null, sell: r && r.sell ? r.sell : null, missing: r ? r.missing : ['buy cost'] };
+  }
+  function issuesOf(it) {
+    const d = retailDeal(it);
+    const p = d ? d.p : null;
+    const sell = d && d.sell;
+    return Core.retailIssues(it, {
+      staleDays: staleDays(), hasPrice: Boolean(sell), amazonAt: sell ? sell.at || sell.checkedAt || (p && p.keepaLastUpdate) : null,
+      hasFee: Boolean(d && d.r && !d.r.fee.missing), mode: d && d.r ? d.r.mode : 'FBA',
+      productFor: (asin) => evidence(A.productFor(asin), asin),
+    });
+  }
+
+  // ---------- receiving from the extension ----------
+  async function receiveRetail(raw) {
+    await A.storeReady;
+    const d = Core.cleanRetailRead(raw);
+    if (!d.url && !d.title) { A.showBanner('The extension could not read that page. Add the product by hand in Product Finder → Review Queue.', 'error'); return; }
+    const { it, isNew } = upsertRetail(d);
+    saveRetail();
+    setActive(it.id);
+    A.switchTab('single');
+    renderAll();
+    const sec = $('#verifySection');
+    if (sec) sec.scrollIntoView({ block: 'start' });
+    A.showBanner(`${isNew ? 'Received' : 'Updated'} <b>${esc(it.title || it.url)}</b> from ${esc(it.store || 'the retailer')} (read ${esc(fmtTime(d.readAt))}).${d.readError ? ' <b>The page could not be read</b> — fill in the details from the page.' : ''} Verify the Amazon match below.`);
+  }
+
+  async function receiveAmazon(raw) {
+    await A.storeReady;
+    const a = Core.cleanAmazonRead(raw);
+    if (!a) { A.showBanner('The extension could not find an ASIN on that Amazon page.', 'error'); return; }
+    saveAmazonRead(a);
+    const it = activeItem();
+    if (it && Core.retailStatus(it) !== 'confirmed') {
+      const c = addCandidate(it, a.asin, 'amazon-page');
+      c.rejectedAt = null;
+      if (it.match && it.match.status === 'notfound') it.match = {};
+      it.updatedAt = nowIso();
+      saveRetail();
+      V.sel = a.asin;
+      A.switchTab('single');
+      renderAll();
+      const sec = $('#verifySection');
+      if (sec) sec.scrollIntoView({ block: 'start' });
+      A.showBanner(`Added Amazon <b>${esc(a.asin)}</b>${a.title ? ' (' + esc(a.title.slice(0, 80)) + ')' : ''} as a possible match for <b>${esc(it.title || it.store)}</b>. It stays <b>Needs review</b> until you confirm it.`);
+      return;
+    }
+    await A.openDealCheck(a.asin);
+    A.showBanner(`Saved the details from the Amazon page for <b>${esc(a.asin)}</b>${a.price ? ` — price ${money(a.price)} recorded as Manual, ${esc(fmtTime(a.readAt))}` : ' — the page showed no price'}.`);
+  }
+
+  // ---------- the Amazon Verification panel ----------
+  function dl(rows) {
+    return `<dl class="kv vk">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  }
+  const fieldTag = (it, f) => (it.fieldSrc && it.fieldSrc[f] === 'you' ? ' ' + badge('manual') : it.fieldSrc && it.fieldSrc[f] === 'page' ? ' ' + badge('page') : '');
+  const val = (it, f, why) => (it[f] != null && it[f] !== '' ? esc(it[f]) + fieldTag(it, f) : unavail(why || `The ${it.store || 'retailer'} page didn’t show it`));
+
+  function retailCard(it) {
+    const code = Core.retailCode(it);
+    const priceTxt = it.price != null
+      ? `<b>${money(it.price)}</b>${it.salePrice && it.originalPrice ? ` <span class="muted">sale · was ${money(it.originalPrice)}</span>` : ''} ${badge(priceSrcOf(it) === 'page' ? 'page' : 'manual')} <span class="sub">${esc(fmtTime(it.checkedAt || it.readAt))}</span>`
+      : unavailShow('The page showed no price — enter it with Edit details…');
+    const codeTxt = code ? `${esc(code)} <span class="muted small">${it.upc ? 'UPC' : it.ean ? 'EAN' : 'GTIN'}</span>${fieldTag(it, it.upc ? 'upc' : it.ean ? 'ean' : 'gtin')}`
+      : `<span class="unavail">UPC unavailable</span> <span class="row tight"><input data-in="upc" placeholder="Enter UPC" inputmode="numeric" maxlength="14"><button type="button" data-fix="upc" data-id="${it.id}">Save UPC</button></span>`;
+    const searchQ = code || it.title || '';
+    const hist = (it.history || []).slice(-6).reverse();
+    return `<h4>${esc(it.store || 'Retailer')} product</h4>
+      <div class="vprod">${it.image ? `<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="noimg">No picture</div>'}
+        <div><div class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>` : esc(it.title || 'Untitled product')}</div>
+        ${it.readError ? `<div class="warn">The extension couldn’t read this page (${esc(it.readError)}). Fill in what you see.</div>` : ''}</div></div>
+      ${dl([
+        ['Price', priceTxt],
+        ['Shipping', it.shipping != null ? money(it.shipping) + ' ' + badge('manual') : `<span class="muted">Not entered (counted as $0)</span>`],
+        ['Stock', it.availability ? esc(it.availability) + fieldTag(it, 'availability') : unavailShow('The page didn’t show stock')],
+        ['Qty available', it.qty != null ? esc(it.qty) : unavailShow('The page didn’t show a quantity')],
+        ['UPC / EAN / GTIN', codeTxt],
+        ['Item # / SKU', [it.itemId ? esc(it.itemId) : '', it.sku ? esc(it.sku) : ''].filter(Boolean).join(' · ') || unavail()],
+        ['Brand', val(it, 'brand')], ['Model', val(it, 'model')], ['Size', val(it, 'size')], ['Color', val(it, 'color')],
+        ['Variant', val(it, 'variant')], ['Pack count', val(it, 'packCount', 'Not shown — enter how many items the listing contains')],
+        ['Checked', it.readAt ? esc(fmtTime(it.readAt)) : '—'],
+      ])}
+      <div class="row wrap">
+        ${it.url ? `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open at ${esc(it.store || 'retailer')} ↗</a>` : ''}
+        <a class="btn" href="${esc(Core.retailerSearch('Walmart', searchQ))}" target="_blank" rel="noopener noreferrer">Search Walmart ↗</a>
+        <a class="btn" href="${esc(Core.retailerSearch('Target', searchQ))}" target="_blank" rel="noopener noreferrer">Search Target ↗</a>
+        <button type="button" data-v="edit">${V.edit ? 'Close edit' : 'Edit details…'}</button>
+      </div>
+      ${V.edit ? editForm(it) : ''}
+      ${hist.length ? `<details class="vhist"><summary>Price checks (${it.history.length})</summary><table class="data compact"><tbody>${hist.map((h) => `<tr><td>${money(h.value)}</td><td>${badge(h.src === 'manual' ? 'manual' : 'page')}</td><td>${esc(fmtTime(h.at))}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+  }
+
+  function editForm(it) {
+    const v = (f) => (it[f] != null ? esc(it[f]) : '');
+    return `<form class="vedit" data-id="${it.id}">
+      <div class="dlg-grid">
+        <div class="wide"><label>Title</label><input name="title" value="${v('title')}"></div>
+        <div class="wide"><label>Product link</label><input name="url" value="${v('url')}" placeholder="https://www.walmart.com/ip/…"></div>
+        <div><label>Price $ (today)</label><input name="price" type="number" min="0" step="0.01" value="${it.price != null ? it.price : ''}"></div>
+        <div><label>Shipping $</label><input name="shipping" type="number" min="0" step="0.01" value="${it.shipping != null ? it.shipping : ''}" placeholder="0 if free"></div>
+        <div><label>Stock</label><select name="availability">${['', 'In stock', 'Limited', 'Out of stock'].map((s) => `<option value="${s}" ${(it.availability || '') === s ? 'selected' : ''}>${s || 'Unknown'}</option>`).join('')}</select></div>
+        <div><label>Qty available</label><input name="qty" type="number" min="0" step="1" value="${it.qty != null ? it.qty : ''}"></div>
+        <div><label>UPC / EAN / GTIN</label><input name="code" value="${esc(Core.retailCode(it) || '')}" inputmode="numeric"></div>
+        <div><label>Brand</label><input name="brand" value="${v('brand')}"></div>
+        <div><label>Model</label><input name="model" value="${v('model')}"></div>
+        <div><label>Size</label><input name="size" value="${v('size')}"></div>
+        <div><label>Color</label><input name="color" value="${v('color')}"></div>
+        <div><label>Variant</label><input name="variant" value="${v('variant')}"></div>
+        <div><label>Pack count (items in this listing)</label><input name="packCount" type="number" min="1" step="1" value="${it.packCount || ''}"></div>
+      </div>
+      <div class="row"><button type="submit" class="primary">Save details</button><span class="muted small">What you type is labelled Manual. A new price is added to the price checks with today’s date.</span></div>
+    </form>`;
+  }
+
+  function amazonPriceLine(p) {
+    const a = p ? Core.amazonPrice(p) : null;
+    if (!a) return null;
+    const src = a.source === 'keepa' ? 'keepa' : 'manual';
+    return { value: a.value, src, at: a.checkedAt || (src === 'keepa' ? p.keepaLastUpdate : null), label: a.label, note: a.note };
+  }
+
+  // A UPC DealShelf saved because YOU confirmed the match is not evidence that the match is right:
+  // leave it out of the confidence check (it still helps future scans find the product).
+  const fromConfirm = (asin) => { const i = Store.items[asin]; return Boolean(i && i.fieldSrc && i.fieldSrc.upcs === 'confirmed'); };
+  // Undoing a confirmation also removes the UPC that only the confirmation had saved.
+  function dropConfirmUpc(asin) {
+    const i = asin && Store.items[asin];
+    if (!i || !i.fieldSrc || i.fieldSrc.upcs !== 'confirmed') return;
+    i.upcs = []; delete i.fieldSrc.upcs; i.updatedAt = nowIso();
+    Store.save('amazon-items');
+  }
+  const evidence = (p, asin) => (p ? (fromConfirm(asin) ? Object.assign({}, p, { upcList: [], eanList: [] }) : p) : { asin });
+
+  function candidateCard(it, c, opts = {}) {
+    const p = A.productFor(c.asin);
+    const conf = Core.matchConfidence(it, evidence(p, c.asin));
+    const ap = amazonPriceLine(p);
+    const link = `https://www.amazon.com/dp/${c.asin}`;
+    const srcTxt = { 'amazon-page': 'sent from the Amazon page you opened', you: 'ASIN or link you entered', keepa: 'Keepa UPC lookup', 'saved-upc': 'a saved Amazon product with this UPC' }[c.src] || c.src;
+    const f = (k, label, why) => [label, p && p[k] != null && p[k] !== '' ? esc(p[k]) + (p.fieldSrc && p.fieldSrc[k] ? ' ' + badge(p.fieldSrc[k] === 'title' ? 'est' : p.fieldSrc[k]) : '') : unavail(why || 'Not on the details DealShelf has — send the Amazon page with the extension, or type it in Edit Amazon details')];
+    const lastPage = Store.items[c.asin] && Store.items[c.asin].amazonPage;
+    return `<div class="cand ${opts.sel ? 'sel' : ''} ${c.rejectedAt ? 'rejected' : ''}" data-asin="${esc(c.asin)}">
+      <div class="vprod">${p && p.image ? `<img src="${esc(p.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="noimg">No picture</div>'}
+        <div><div class="title"><a href="${link}" target="_blank" rel="noopener noreferrer">${p && p.title ? esc(p.title) : 'Amazon title unavailable'}</a></div>
+        <div class="small muted">ASIN <b>${esc(c.asin)}</b> · found by ${esc(srcTxt)} ${esc(fmtTime(c.addedAt))}</div>
+        <div class="conf conf-${conf.level.toLowerCase()}">Match confidence: <b>${esc(conf.level)}</b> <span class="muted">(${esc(conf.basis)})</span>
+          ${conf.agree.length ? `<span class="agree">✓ ${conf.agree.map(esc).join(' · ')}</span>` : ''}
+          ${conf.conflicts.length ? `<span class="conflict">✗ ${conf.conflicts.map(esc).join(' · ')}</span>` : ''}
+          ${conf.unknown.length ? `<span class="muted small">Not known: ${conf.unknown.map(esc).join(', ')}</span>` : ''}</div></div></div>
+      ${dl([
+        f('brand', 'Brand'), f('model', 'Model'), f('size', 'Size'), f('color', 'Color'), f('variant', 'Variant'), f('packCount', 'Pack count'),
+        ['UPC', p && p.upcList && p.upcList.length ? esc(p.upcList.slice(0, 3).join(', ')) + (fromConfirm(c.asin) ? ' <span class="sub muted">saved from the retailer when you confirmed — not shown by Amazon</span>' : p.fieldSrc && p.fieldSrc.upcs ? ' ' + badge(p.fieldSrc.upcs) : '') : unavail('No UPC on the Amazon details DealShelf has')],
+        ['Category', p && p.rootCategory ? esc(p.rootCategory) : unavail()],
+        ['Amazon price', ap ? `<b>${money(ap.value)}</b> ${badge(ap.src)} <span class="sub">${esc(ap.at ? fmtTime(ap.at) : 'time unknown')}${ap.note ? ' · ' + esc(ap.note) : ''}</span>`
+          : `<span class="unavail">Amazon price unavailable</span> <span class="muted small">No connected source has it — open the listing and enter the price you see:</span>`],
+        ['Amazon page read', lastPage ? `${esc(fmtTime(lastPage.at))}${lastPage.availability ? ' · ' + esc(lastPage.availability) : ''}` : '<span class="muted">Not sent yet</span>'],
+      ])}
+      ${!p || !p.title || !p.brand || !p.size ? '<p class="small muted">“Unavailable” = not in the Amazon details DealShelf has (no Keepa, and the Amazon page hasn’t been sent). Open the listing and right-click it → <b>Send Amazon product to DealShelf</b>, or compare by eye before you confirm.</p>' : ''}
+      <div class="row wrap">
+        <a class="btn" href="${link}" target="_blank" rel="noopener noreferrer">Open Amazon listing ↗</a>
+        <span class="row tight"><input data-in="amz" type="number" min="0" step="0.01" placeholder="Amazon price $"><button type="button" data-fix="amzprice" data-id="${it.id}" data-asin="${esc(c.asin)}">Save price (Manual)</button></span>
+        ${opts.actions || ''}
+      </div>
+    </div>`;
+  }
+
+  function confirmBox(it, c) {
+    const p = A.productFor(c.asin);
+    const conf = Core.matchConfidence(it, evidence(p, c.asin));
+    const ap = (p && p.packCount) || '';
+    const rp = it.packCount || '';
+    return `<div class="confirm-box" data-id="${it.id}" data-asin="${esc(c.asin)}">
+      <h4>Confirm this match</h4>
+      <p class="small">Open both listings and compare the brand, product, size, color/variant and how many items each contains. Only confirm when they’re the same product.</p>
+      <div class="row wrap">
+        <label class="small">Items in the Amazon listing <input data-in="apack" type="number" min="1" step="1" value="${esc(ap)}" style="width:70px"></label>
+        <label class="small">Items in the ${esc(it.store || 'retailer')} listing <input data-in="rpack" type="number" min="1" step="1" value="${esc(rp)}" style="width:70px"></label>
+      </div>
+      <label class="check warn" hidden><input type="checkbox" data-in="packack"> <span></span></label>
+      ${conf.conflicts.length ? `<label class="check warn"><input type="checkbox" data-in="ack"> These differ: ${conf.conflicts.map(esc).join('; ')}. I checked and it is still the same product (pack sizes are converted).</label>` : ''}
+      <div class="row"><button type="button" class="primary" data-v="confirm">Confirm this match</button>
+        <button type="button" data-v="reject" data-asin="${esc(c.asin)}">Mark not a match</button></div>
+    </div>`;
+  }
+
+  function dealSummary(it) {
+    const d = retailDeal(it);
+    if (!d) return '';
+    const fixes = issuesOf(it).filter((i) => ['amzprice', 'amzstale', 'fee', 'cost', 'stale', 'stock', 'pack'].includes(i.code));
+    if (!d.ok) {
+      return `<div class="need-box"><b>Not calculated yet</b> — profit waits for: ${d.missing.map((m) => `<b>${esc(m)}</b>`).join(', ')}.
+        <div class="fixes">${fixes.map((i) => fixRow(it, i)).join('')}</div></div>`;
+    }
+    const s = A.settings();
+    const meets = d.profit >= s.targetProfit && d.roi * 100 >= s.targetRoi;
+    return `<div class="target ${meets ? 'ok' : 'bad'}"><div>
+        <div class="lbl">Estimated profit per Amazon unit</div><div class="val ${signCls(d.profit)}">${money(d.profit)}</div>
+        <div class="sub">ROI ${pctFmt(d.roi)} · delivered cost ${money(d.buyCost)} per Amazon unit · Amazon ${money(d.sell.value)} ${badge(d.sell.src)}</div></div>
+        <div class="verdict">${meets ? '<b class="pos">✓ Meets target</b>' : '<b class="neg">✗ Misses target</b>'}</div></div>
+      ${fixes.length ? `<div class="fixes">${fixes.map((i) => fixRow(it, i)).join('')}</div>` : ''}`;
+  }
+
+  function renderPanel() {
+    const sec = $('#verifySection');
+    if (!sec) return;
+    const it = activeItem();
+    if (!it) { sec.hidden = true; sec.innerHTML = ''; return; }
+    sec.hidden = false;
+    const st = Core.retailStatus(it);
+    const live = (it.candidates || []).filter((c) => !c.rejectedAt);
+    const rejected = (it.candidates || []).filter((c) => c.rejectedAt);
+    if (st === 'confirmed') V.sel = it.match.asin;
+    else if (!V.sel || !live.some((c) => c.asin === V.sel)) V.sel = live.length === 1 ? live[0].asin : null;
+    const code = Core.retailCode(it);
+    const searches = Core.amazonSearches(it);
+    let right = '';
+    if (st === 'confirmed') {
+      const c = (it.candidates || []).find((x) => x.asin === it.match.asin) || { asin: it.match.asin, src: 'you', addedAt: it.match.at };
+      right = `<div class="confirmed-line">${badge('confirmed')} You confirmed ${esc(fmtTime(it.match.at))}: Amazon ${esc(it.match.amazonPack)}-item listing = ${esc(it.match.amazonPack / it.match.retailPack)} × the ${esc(it.store)} ${esc(it.match.retailPack)}-item listing.</div>
+        ${candidateCard(it, c, { sel: true })}
+        ${dealSummary(it)}
+        <div class="row wrap">
+          <button type="button" class="primary" data-v="dealcheck">Calculate in Deal Check</button>
+          <button type="button" data-v="wtb">Compare offers (Where to Buy)</button>
+          <button type="button" data-v="buy" ${(retailDeal(it) || {}).ok ? '' : 'disabled title="Needs every number first (see above)"'}>Add to Buy List</button>
+          <button type="button" class="ghost" data-v="unconfirm">Undo confirmation</button>
+        </div>`;
+    } else {
+      const keepaBtn = A.canKeepa() && code ? `<button type="button" data-v="keepa" ${V.keepaBusy ? 'disabled' : ''}>${V.keepaBusy ? 'Asking Keepa…' : 'Look up this UPC with Keepa (uses tokens)'}</button>` : '';
+      right = `<h4>Amazon</h4>
+        <ol class="search-order">${searches.map((x, i) => `<li>${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.label)} ↗</a> <span class="muted small">${esc(x.q)}</span>` : `<button type="button" disabled>${esc(x.label)}</button> <span class="muted small">${esc(x.why)}</span>`}${i === 0 && keepaBtn ? ' ' + keepaBtn : ''}</li>`).join('')}</ol>
+        <p class="hint">A search only opens Amazon’s results; it doesn’t prove the item exists on Amazon. Open the result that looks right, then right-click its page → <b>Send Amazon product to DealShelf</b>, or paste its link here:</p>
+        ${V.keepaMsg ? `<p class="hint">${V.keepaMsg}</p>` : ''}
+        <form class="row tight" data-v="addform"><input data-in="asin" placeholder="ASIN or Amazon product link" spellcheck="false"><button type="submit">Choose Amazon result</button></form>
+        ${live.length ? `<p class="small"><b>${live.length} possible Amazon match${live.length === 1 ? '' : 'es'}</b>${live.length > 1 ? ' — choose the one that is the same product' : ''}:</p>` : `<div class="no-match"><b>No confirmed Amazon match.</b> ${st === 'notfound' ? `You marked this <b>Not found on Amazon</b> ${esc(fmtTime(it.match.at))}. <button type="button" class="link" data-v="unnotfound">Search again</button>` : 'Search Amazon above. If nothing on Amazon is the same product:'} ${st !== 'notfound' ? '<button type="button" data-v="notfound">Not found on Amazon</button>' : ''}</div>`}
+        ${live.map((c) => candidateCard(it, c, { sel: c.asin === V.sel, actions: c.asin === V.sel ? '' : `<button type="button" data-v="choose" data-asin="${esc(c.asin)}">Choose this result</button> <button type="button" data-v="reject" data-asin="${esc(c.asin)}">Mark not a match</button>` }) + (c.asin === V.sel ? confirmBox(it, c) : '')).join('')}
+        ${rejected.length ? `<details><summary class="small">Not a match (${rejected.length})</summary>${rejected.map((c) => `<div class="small">${esc(c.asin)} — ${esc((A.productFor(c.asin) || {}).title || 'title unavailable')} · marked ${esc(fmtTime(c.rejectedAt))} <button type="button" class="link" data-v="unreject" data-asin="${esc(c.asin)}">Undo</button></div>`).join('')}</details>` : ''}`;
+    }
+    sec.innerHTML = `<div class="card-head"><h2>Amazon Verification</h2><span>${badge(st)} <span class="muted small">${esc(statusText(it, st))}</span></span><span class="grow"></span><button type="button" class="ghost" data-v="close">Close</button></div>
+      <div class="compare verify-grid"><section class="side">${retailCard(it)}</section><section class="side">${right}</section></div>`;
+  }
+  function statusText(it, st) {
+    if (st === 'confirmed') return `Confirmed by you: Amazon ${it.match.asin}`;
+    if (st === 'notfound') return 'No Amazon listing found';
+    if (st === 'notmatch') return 'Every Amazon result was marked not a match';
+    const n = (it.candidates || []).filter((c) => !c.rejectedAt).length;
+    return n ? `${n} possible match${n === 1 ? '' : 'es'} — stays Needs review until you confirm` : 'No Amazon match yet';
+  }
+
+  // ---------- actions ----------
+  function confirmMatch(it, asin, box) {
+    const ap = Math.round(num(box.querySelector('[data-in="apack"]').value));
+    const rp = Math.round(num(box.querySelector('[data-in="rpack"]').value));
+    if (!(ap >= 1) || !(rp >= 1)) { A.showBanner('Enter how many items are in the Amazon listing and in the retailer listing (1 for a single item).', 'error'); return false; }
+    const ack = box.querySelector('[data-in="ack"]');
+    if (ack && !ack.checked) { A.showBanner('These listings have differences. Tick the box if you checked and they are the same product, or click Mark not a match.', 'error'); return false; }
+    // Different pack counts change the cost of one Amazon unit: ask for an explicit tick.
+    const packAck = box.querySelector('[data-in="packack"]');
+    if (ap !== rp && !(packAck && packAck.checked)) {
+      if (packAck) packAck.closest('label').hidden = false;
+      const lbl = packAck && packAck.closest('label').querySelector('span');
+      if (lbl) lbl.textContent = `The pack counts differ (Amazon ${ap}, ${it.store || 'retailer'} ${rp}). I checked: one Amazon unit needs ${round2(ap / rp)} × the ${it.store || 'retailer'} listing, and the Amazon listing contains nothing else (no bundled extras).`;
+      A.showBanner('The pack counts differ. Tick the box under the counts to confirm how many retailer items make one Amazon unit, or click Mark not a match.', 'error');
+      return false;
+    }
+    if (ap % rp !== 0) A.showBanner(`Note: an Amazon ${ap}-item listing can’t be made from whole ${rp}-item listings — the cost uses ${round2(ap / rp)} listings per Amazon unit.`);
+    const at = nowIso();
+    it.match = { status: 'confirmed', asin, at, amazonPack: ap, retailPack: rp };
+    if (!it.packCount || it.fieldSrc.packCount !== 'you') { it.packCount = rp; it.fieldSrc.packCount = 'you'; }
+    addCandidate(it, asin, 'you').rejectedAt = null;
+    const item = A.ensureItem(asin);
+    item.fieldSrc = item.fieldSrc || {};
+    item.packCount = ap; item.fieldSrc.packCount = 'manual';
+    // Same pack size: the retailer's UPC also identifies this Amazon listing (helps future scans).
+    const code = Core.retailCode(it);
+    if (code && ap === rp && !(item.upcs || []).length) { item.upcs = [code]; item.fieldSrc.upcs = 'confirmed'; }
+    item.updatedAt = at;
+    Store.save('amazon-items');
+    it.updatedAt = at;
+    syncOffer(it);
+    saveRetail();
+    return true;
+  }
+  function addAsinTo(it, raw) {
+    const s = String(raw || '').trim();
+    const parsed = s ? A.parseLookup(s) : { error: 'Paste an ASIN or Amazon link.' };
+    if (parsed.error || !parsed.asin) { A.showBanner(esc(parsed.error || 'That isn’t an ASIN or an Amazon product link (short amzn.to links: open them first and copy the full address).'), 'error'); return false; }
+    const c = addCandidate(it, parsed.asin, 'you');
+    c.rejectedAt = null;
+    if (it.match && it.match.status === 'notfound') it.match = {};
+    it.updatedAt = nowIso();
+    saveRetail();
+    V.sel = parsed.asin;
+    A.showBanner(`Added ${esc(parsed.asin)} as a possible match. It is <b>not confirmed</b>: open both listings, compare them, then click Confirm this match. To fill in its details, open it on Amazon and right-click → Send Amazon product to DealShelf.`);
+    return true;
+  }
+  async function keepaLookup(it) {
+    const code = Core.retailCode(it);
+    if (!code || V.keepaBusy) return;
+    V.keepaBusy = true; V.keepaMsg = null; renderPanel();
+    try {
+      const res = await A.fetchProducts({ codes: code });
+      const found = (res.products || []).filter((p) => p.found && p.asin);
+      for (const p of found) { A.productCache.set(p.asin, p); Store.upsertFromKeepa(p); addCandidate(it, p.asin, 'keepa'); }
+      V.keepaMsg = found.length ? `Keepa found ${found.length} Amazon listing${found.length === 1 ? '' : 's'} with UPC ${esc(code)} — check each one before confirming.` : `Keepa found no Amazon listing with UPC ${esc(code)}. Try the title search, or mark it Not found on Amazon.`;
+      it.updatedAt = nowIso();
+      saveRetail();
+    } catch (e) {
+      V.keepaMsg = `<span class="neg">Keepa lookup failed: ${esc(e.message)}</span>`;
+    }
+    V.keepaBusy = false;
+    renderAll();
+  }
+  function saveEdit(it, form) {
+    const g = (n) => form.elements[n].value.trim();
+    const set = (f, v) => { const cur = it[f] == null ? '' : String(it[f]); if (String(v == null ? '' : v) !== cur) { it[f] = v === '' ? null : v; it.fieldSrc[f] = 'you'; } };
+    for (const f of ['title', 'brand', 'model', 'size', 'color', 'variant']) set(f, g(f).slice(0, f === 'title' ? 300 : 80));
+    const url = g('url');
+    if (url && url !== it.url) {
+      const L = Core.retailerLink(url);
+      if (L.error && !safeUrl(url)) { A.showBanner('The product link must start with https://', 'error'); return false; }
+      it.url = L.url || url; if (L.itemId) it.itemId = L.itemId; if (L.store) it.store = L.store;
+    }
+    const code = g('code').replace(/\D/g, '');
+    if (code !== (Core.retailCode(it) || '')) {
+      if (code && ![8, 12, 13, 14].includes(code.length)) { A.showBanner('A UPC has 12 digits (EAN 13, GTIN 8 or 14).', 'error'); return false; }
+      it.upc = code.length === 12 ? code : null; it.ean = code.length === 13 ? code : null; it.gtin = [8, 14].includes(code.length) ? code : null;
+      it.fieldSrc.upc = 'you';
+      addSavedUpcCandidate(it);
+    }
+    const pk = g('packCount');
+    if (pk !== String(it.packCount || '')) { it.packCount = pk ? Math.max(1, Math.round(num(pk))) : null; it.fieldSrc.packCount = 'you'; }
+    const price = g('price');
+    if (price !== '' && num(price) >= 0 && num(price) !== it.price) addRetailPrice(it, round2(num(price)), nowIso(), 'manual');
+    const ship = g('shipping');
+    it.shipping = ship === '' ? null : Math.max(0, round2(num(ship) || 0));
+    const av = g('availability');
+    if (av !== (it.availability || '')) { it.availability = av || null; it.fieldSrc.availability = 'you'; }
+    const q = g('qty');
+    it.qty = q === '' ? null : Math.max(0, Math.round(num(q)));
+    it.updatedAt = nowIso();
+    syncOffer(it);
+    saveRetail();
+    return true;
+  }
+
+  // ---------- fixes, used in the panel and in the Review Queue rows ----------
+  function fixRow(it, i) {
+    const d = retailDeal(it);
+    const asin = it.match && it.match.status === 'confirmed' ? it.match.asin : null;
+    let ctl = '';
+    switch (i.code) {
+      case 'upc': ctl = `<input data-in="upc" placeholder="UPC" inputmode="numeric" maxlength="14"><button type="button" data-fix="upc" data-id="${it.id}">Save UPC</button>`; break;
+      case 'nomatch': ctl = `<input data-in="asin" placeholder="ASIN or Amazon link"><button type="button" data-fix="asin" data-id="${it.id}">Choose Amazon result</button> <button type="button" data-fix="open" data-id="${it.id}">Verify on Amazon</button>`; break;
+      case 'multi': case 'name': case 'confirm': case 'size': ctl = matchCtl(it); break;
+      case 'pack': ctl = asin ? `<button type="button" data-fix="open" data-id="${it.id}">Check pack counts</button>` : matchCtl(it); break;
+      case 'notfound': case 'notmatch': ctl = `<button type="button" data-fix="open" data-id="${it.id}">Open and search again</button>`; break;
+      case 'amzprice': case 'amzstale': ctl = `<a class="btn" href="https://www.amazon.com/dp/${esc(asin)}" target="_blank" rel="noopener noreferrer">Open Amazon listing ↗</a><input data-in="amz" type="number" min="0" step="0.01" placeholder="Amazon price $"><button type="button" data-fix="amzprice" data-id="${it.id}" data-asin="${esc(asin)}">Save</button>`; break;
+      case 'fee': ctl = `<a class="btn" href="${RC_URL}" target="_blank" rel="noopener noreferrer">Revenue Calculator ↗</a><input data-in="fee" type="number" min="0" step="0.01" placeholder="FBA fee $"><button type="button" data-fix="fee" data-id="${it.id}" data-asin="${esc(asin)}">Save</button>`; break;
+      case 'cost': case 'stale': ctl = `${it.url ? `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open at ${esc(it.store || 'retailer')} ↗</a>` : ''}<input data-in="price" type="number" min="0" step="0.01" placeholder="Price today $"><button type="button" data-fix="price" data-id="${it.id}">Save</button>`; break;
+      case 'stock': ctl = `<select data-in="stock"><option>Out of stock</option><option>Limited</option><option>In stock</option></select><button type="button" data-fix="stock" data-id="${it.id}">Save</button>`; break;
+      default: ctl = '';
+    }
+    void d;
+    return `<div class="fix" data-id="${it.id}"><span class="issue">${esc(i.text)}</span><span class="row tight wrap">${ctl}</span></div>`;
+  }
+  function matchCtl(it) {
+    const live = (it.candidates || []).filter((c) => !c.rejectedAt);
+    if (!live.length) return `<button type="button" data-fix="open" data-id="${it.id}">Verify on Amazon</button>`;
+    const opt = (c) => { const p = A.productFor(c.asin); const conf = Core.matchConfidence(it, evidence(p, c.asin)); return `<option value="${esc(c.asin)}">${esc(c.asin)} — ${esc(((p && p.title) || 'title unavailable').slice(0, 50))} (${esc(conf.level)})</option>`; };
+    const first = A.productFor(live[0].asin);
+    const conflicts = live.some((c) => Core.matchConfidence(it, evidence(A.productFor(c.asin), c.asin)).conflicts.length);
+    return `<select data-in="cand">${live.map(opt).join('')}</select>
+      <label class="small">Amazon items <input data-in="apack" type="number" min="1" step="1" value="${esc((first && first.packCount) || '')}" style="width:56px"></label>
+      <label class="small">${esc(it.store || 'Retailer')} items <input data-in="rpack" type="number" min="1" step="1" value="${esc(it.packCount || '')}" style="width:56px"></label>
+      ${conflicts ? '<label class="check small"><input type="checkbox" data-in="ack"> I checked the differences</label>' : ''}
+      <button type="button" class="primary" data-fix="confirm" data-id="${it.id}">Confirm this match</button>
+      <button type="button" data-fix="reject" data-id="${it.id}">Not a match</button>
+      <button type="button" data-fix="open" data-id="${it.id}">Compare side by side</button>`;
+  }
+
+  function applyFix(btn) {
+    const it = byId(btn.dataset.id);
+    if (!it) return;
+    const box = btn.closest('.fix, .cand, .confirm-box, .vprod, dd, form') || btn.parentElement;
+    const inp = (n) => { const el = (box && box.querySelector(`[data-in="${n}"]`)) || (btn.parentElement && btn.parentElement.querySelector(`[data-in="${n}"]`)); return el ? el.value.trim() : ''; };
+    const k = btn.dataset.fix;
+    let msg = '';
+    if (k === 'open') { setActive(it.id); A.switchTab('single'); renderAll(); const s = $('#verifySection'); if (s) s.scrollIntoView({ block: 'start' }); return; }
+    if (k === 'upc') {
+      const code = inp('upc').replace(/\D/g, '');
+      if (![8, 12, 13, 14].includes(code.length)) { A.showBanner('Enter the UPC (12 digits), EAN (13) or GTIN (8 or 14).', 'error'); return; }
+      it.upc = code.length === 12 ? code : null; it.ean = code.length === 13 ? code : null; it.gtin = [8, 14].includes(code.length) ? code : null;
+      it.fieldSrc.upc = 'you';
+      addSavedUpcCandidate(it);
+      msg = `Saved UPC ${code} for future searches.`;
+    } else if (k === 'asin') {
+      if (!addAsinTo(it, inp('asin'))) return;
+    } else if (k === 'confirm') {
+      const asin = inp('cand');
+      const fake = { querySelector: (sel) => box.querySelector(sel) };
+      if (!confirmMatch(it, asin, fake)) return;
+      msg = `Confirmed: ${esc(asin)} is the same product.`;
+    } else if (k === 'reject') {
+      const asin = inp('cand');
+      const c = (it.candidates || []).find((x) => x.asin === asin);
+      if (c) c.rejectedAt = nowIso();
+      msg = `${esc(asin)} marked not a match.`;
+    } else if (k === 'amzprice') {
+      const v = num(inp('amz'));
+      if (!(v > 0)) { A.showBanner('Type the Amazon price you see on the listing.', 'error'); return; }
+      A.recordAmazonPrice(btn.dataset.asin, round2(v), 'Entered by you');
+      msg = `Recorded the Amazon price ${money(v)} for ${esc(btn.dataset.asin)} (Manual, ${esc(fmtTime(nowIso()))}).`;
+    } else if (k === 'fee') {
+      const v = num(inp('fee'));
+      if (!(v >= 0) || inp('fee') === '') { A.showBanner('Type the FBA fee from Amazon’s Revenue Calculator.', 'error'); return; }
+      const item = A.ensureItem(btn.dataset.asin);
+      item.manualFbaFee = { value: round2(v), checkedAt: nowIso() };
+      item.updatedAt = nowIso();
+      Store.save('amazon-items');
+      msg = `Saved the FBA fee ${money(v)} for ${esc(btn.dataset.asin)}.`;
+    } else if (k === 'price') {
+      const v = num(inp('price'));
+      if (!(v > 0)) { A.showBanner('Type today’s price from the retailer page.', 'error'); return; }
+      addRetailPrice(it, round2(v), nowIso(), 'manual');
+      msg = `Saved ${esc(it.store)} price ${money(v)} (Manual, today).`;
+    } else if (k === 'stock') {
+      it.availability = inp('stock') || null; it.fieldSrc.availability = 'you';
+      msg = `Stock set to ${esc(it.availability)}.`;
+    }
+    it.updatedAt = nowIso();
+    syncOffer(it);
+    saveRetail();
+    afterChange(it, msg);
+  }
+
+  // After any fix: recalculate, re-rank and say where the product stands now.
+  function afterChange(it, msg) {
+    renderAll();
+    const ranked = rankedDeals();
+    const pos = ranked.findIndex((x) => x.it.id === it.id);
+    const left = issuesOf(it);
+    const where = pos >= 0 ? `Now ranked <b>#${pos + 1}</b> of ${ranked.length} confirmed deals.` : left.length ? `Still needed: ${left.slice(0, 3).map((i) => esc(i.text)).join('; ')}.` : '';
+    A.showBanner(`${msg} ${where}`);
+  }
+
+  // ---------- Review Queue (Product Finder) ----------
+  function rankedDeals() {
+    const out = [];
+    for (const it of Store.retail || []) {
+      if (Core.retailStatus(it) !== 'confirmed') continue;
+      if (issuesOf(it).length) continue;
+      const d = retailDeal(it);
+      if (d && d.ok) out.push({ it, d });
+    }
+    const key = ($('#rqSort') && $('#rqSort').value) || 'profit';
+    out.sort((a, b) => (key === 'roi' ? b.d.roi - a.d.roi : key === 'cost' ? a.d.buyCost - b.d.buyCost : b.d.profit - a.d.profit));
+    return out;
+  }
+  function renderQueue() {
+    const box = $('#rqItems');
+    if (!box) return;
+    const show = $('#rqShow').value;
+    const q = $('#rqQ').value.trim().toLowerCase();
+    const all = (Store.retail || []).map((it) => ({ it, st: Core.retailStatus(it), issues: issuesOf(it) }));
+    const needs = all.filter((x) => x.issues.length && x.st !== 'notfound' && x.st !== 'notmatch');
+    const list = all.filter((x) => {
+      if (show === 'needs' && !(x.issues.length && x.st !== 'notfound' && x.st !== 'notmatch')) return false;
+      if (['confirmed', 'review', 'notfound', 'notmatch'].includes(show) && x.st !== show) return false;
+      if (q && ![x.it.title, x.it.brand, x.it.upc, x.it.store, x.it.match && x.it.match.asin].some((v) => v && String(v).toLowerCase().includes(q))) return false;
+      return true;
+    }).sort((a, b) => String(b.it.updatedAt).localeCompare(String(a.it.updatedAt)));
+    const cnt = (st) => all.filter((x) => x.st === st).length;
+    const scanN = A.scanReviewCount ? A.scanReviewCount() : null;
+    $('#rqSummary').innerHTML = `<span class="stat flag"><b>${needs.length}</b><span>need attention</span></span>
+      <span class="stat"><b>${cnt('confirmed')}</b><span>${ST.confirmed}</span></span><span class="stat"><b>${cnt('review')}</b><span>${ST.review}</span></span>
+      <span class="stat"><b>${cnt('notfound')}</b><span>${ST.notfound}</span></span><span class="stat"><b>${cnt('notmatch')}</b><span>${ST.notmatch}</span></span>
+      ${scanN != null ? `<span class="stat"><b>${scanN}</b><span>supplier-list rows to review <button type="button" class="link" id="rqScan">open</button></span></span>` : ''}`;
+    const rq = $('#rqScan');
+    if (rq) rq.addEventListener('click', () => { A.switchSub('scan'); const s = $('#scanShow'); if (s) { s.value = 'review'; s.dispatchEvent(new Event('change')); } });
+    $('#rqCount').textContent = needs.length ? String(needs.length) : '';
+    const ranked = rankedDeals();
+    $('#rqRanked').innerHTML = ranked.length ? `<table class="data"><thead><tr><th>#</th><th>Product</th><th>Store</th><th class="num">Delivered cost / Amazon unit</th><th class="num">Amazon price</th><th class="num">Profit</th><th class="num">ROI</th><th>Checked</th><th></th></tr></thead><tbody>${ranked.map((x, i) => `<tr>
+        <td>${i + 1}</td><td>${esc((x.it.title || '').slice(0, 70))}<span class="sub">Amazon ${esc(x.it.match.asin)} ${badge('confirmed')}</span></td><td>${esc(x.it.store)}</td>
+        <td class="num">${money(x.d.buyCost)}</td><td class="num">${money(x.d.sell.value)} ${badge(x.d.sell.src)}</td>
+        <td class="num ${signCls(x.d.profit)}">${money(x.d.profit)}</td><td class="num">${pctFmt(x.d.roi)}</td>
+        <td class="small">${esc(fmtTime(x.it.checkedAt || x.it.readAt))}</td>
+        <td><button type="button" data-rq="deal" data-id="${x.it.id}">Deal Check</button> <button type="button" data-rq="buy" data-id="${x.it.id}">Add to Buy List</button></td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">No confirmed deals with every number yet. Fix the rows below and they move here, ranked.</p>';
+    box.innerHTML = list.length ? list.map(({ it, st, issues }) => {
+      const d = retailDeal(it);
+      return `<div class="rq-row" data-id="${it.id}">
+        <div class="vprod">${it.image ? `<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="noimg">No picture</div>'}
+          <div><div class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>` : esc(it.title || 'Untitled')}</div>
+          <div class="small">${esc(it.store || '')} · ${it.price != null ? money(it.price) + ' ' + badge(priceSrcOf(it) === 'page' ? 'page' : 'manual') : '<span class="unavail">Price unavailable</span>'} · checked ${esc(fmtTime(it.checkedAt || it.readAt))} · ${Core.retailCode(it) ? 'UPC ' + esc(Core.retailCode(it)) : '<span class="unavail">UPC unavailable</span>'}</div>
+          <div class="small">${badge(st)} ${st === 'confirmed' ? `Amazon ${esc(it.match.asin)}` : ''} ${d && d.ok ? `· profit <b class="${signCls(d.profit)}">${money(d.profit)}</b> · ROI ${pctFmt(d.roi)}` : st === 'confirmed' ? '· <span class="muted">profit not calculated yet</span>' : ''}</div></div>
+          <span class="grow"></span><div class="row tight"><button type="button" data-fix="open" data-id="${it.id}">Open in Verification</button><button type="button" class="ghost" data-rq="del" data-id="${it.id}">Delete</button></div></div>
+        ${issues.length ? `<div class="fixes">${issues.map((i) => fixRow(it, i)).join('')}</div>` : '<div class="small pos">Nothing to fix.</div>'}
+      </div>`;
+    }).join('') : `<p class="muted">${(Store.retail || []).length ? 'Nothing here with this filter.' : 'No retailer products yet. On a Walmart or Target product page, right-click → <b>Send product to DealShelf</b>, or add one by hand above.'}</p>`;
+  }
+
+  function addToBuy(it) {
+    const d = retailDeal(it);
+    if (!d || !d.ok) { A.showBanner(`Only verified deals go on the Buy List. Still needed: ${esc((d ? d.missing : ['confirmed Amazon match']).join(', '))}.`, 'error'); return; }
+    A.addToBuyList({
+      asin: it.match.asin,
+      supplier: { kind: 'manual', store: it.store, url: it.url, title: it.title, packCount: it.match.retailPack, offerId: it.offerId, retailId: it.id, matchConfirmed: true, matchIssues: [], stock: it.availability || null },
+      supplierPrice: { value: it.price, shipping: it.shipping || 0, taxPct: A.settings().taxPct || 0, buyQty: 1, src: priceSrcOf(it) === 'page' ? 'page' : 'manual', checkedAt: it.checkedAt || it.readAt },
+    });
+  }
+
+  function openDeal(it) {
+    const d = retailDeal(it);
+    if (!d) return;
+    A.openDealCheck(it.match.asin, d.x.ov);
+  }
+
+  // Add a retailer product by hand (no extension): link, title and price.
+  function addByHand(form) {
+    const g = (n) => form.elements[n].value.trim();
+    const L = Core.retailerLink(g('url'));
+    if (L.error) { A.showBanner(esc(L.error), 'error'); return; }
+    const price = g('price') === '' ? null : num(g('price'));
+    const d = Core.cleanRetailRead({ store: L.store, url: L.url, title: g('title') || L.titleHint, upc: g('upc'), price, readAt: nowIso() });
+    const { it } = upsertRetail(d);
+    for (const f of ['title', 'upc']) if (it[f] != null) it.fieldSrc[f] = 'you';
+    if (price != null) it.fieldSrc.price = 'you';
+    if (it.history.length) it.history[it.history.length - 1].src = 'manual';
+    saveRetail();
+    form.reset();
+    setActive(it.id);
+    A.switchTab('single');
+    renderAll();
+    A.showBanner(`Added the ${esc(it.store)} product. Verify its Amazon match below.`);
+  }
+
+  // ---------- Product Finder rows for retailer products ----------
+  function finderRows() {
+    return (Store.retail || []).map((it) => {
+      const st = Core.retailStatus(it);
+      const d = retailDeal(it);
+      const p = d ? d.p : null;
+      const r = d && d.r ? d.r : A.resolve(null, A.freshOverrides());
+      return {
+        kind: 'retail', retailId: it.id, source: it.store || 'Retailer', store: it.store || 'Retailer', title: it.title, brand: it.brand, size: it.size,
+        pack: p && p.packCount, asin: st === 'confirmed' ? it.match.asin : null, upc: Core.retailCode(it), category: (p && p.rootCategory) || '',
+        buy: d ? d.buyCost : it.price != null ? Math.round((it.price + (it.shipping || 0)) * 100) / 100 : null, buySrc: priceSrcOf(it) === 'page' ? 'page' : 'manual', buyAt: it.checkedAt || it.readAt, buyVerb: d ? 'checked' : 'per listing (no Amazon match yet),', ratio: 1, p, r, ov: d ? d.x.ov : null,
+        sell: d && d.sell ? d.sell.value : null, profit: d && d.ok ? d.profit : null, roi: d && d.ok ? d.roi : null,
+        maxBuy: d && d.r && d.r.maxBuy ? d.r.maxBuy.value : null, feeMissing: Boolean(d && d.r && d.r.mode === 'FBA' && d.r.fee.missing), matchStatus: st, stock: it.availability,
+      };
+    });
+  }
+
+  function renderAll() { renderPanel(); renderQueue(); }
+
+  // ---------- events ----------
+  document.addEventListener('click', (e) => {
+    const fb = e.target.closest('[data-fix]');
+    if (fb) { e.preventDefault(); applyFix(fb); return; }
+    const rq = e.target.closest('[data-rq]');
+    if (rq) {
+      const it = byId(rq.dataset.id);
+      if (!it) return;
+      if (rq.dataset.rq === 'deal') openDeal(it);
+      else if (rq.dataset.rq === 'buy') addToBuy(it);
+      else if (rq.dataset.rq === 'del' && confirm(`Delete “${(it.title || it.url || 'this product').slice(0, 60)}” from your retailer products? Its saved price checks go too.`)) {
+        Store.retail = Store.retail.filter((x) => x.id !== it.id);
+        const f = it.offerId && Store.offers.find((o) => o.id === it.offerId);
+        if (f) f.matchConfirmedAt = null;
+        saveRetail(); Store.save('offers');
+        renderAll();
+      }
+      return;
+    }
+    const vb = e.target.closest('#verifySection [data-v]');
+    if (!vb || vb.tagName === 'FORM') return;
+    const it = activeItem();
+    if (!it) return;
+    const k = vb.dataset.v;
+    if (k === 'close') { setActive(null); renderAll(); return; }
+    if (k === 'edit') { V.edit = !V.edit; renderPanel(); return; }
+    if (k === 'choose') { V.sel = vb.dataset.asin; renderPanel(); return; }
+    if (k === 'keepa') { keepaLookup(it); return; }
+    if (k === 'confirm') {
+      const box = vb.closest('.confirm-box');
+      if (confirmMatch(it, box.dataset.asin, box)) afterChange(it, `Confirmed: ${esc(box.dataset.asin)} is the same product as the ${esc(it.store)} listing.`);
+      return;
+    }
+    if (k === 'reject' || k === 'unreject') {
+      const c = (it.candidates || []).find((x) => x.asin === vb.dataset.asin);
+      if (c) c.rejectedAt = k === 'reject' ? nowIso() : null;
+      if (k === 'reject' && it.match && it.match.asin === vb.dataset.asin) { dropConfirmUpc(it.match.asin); it.match = {}; }
+      it.updatedAt = nowIso(); syncOffer(it); saveRetail();
+      afterChange(it, k === 'reject' ? `${esc(vb.dataset.asin)} marked not a match.` : `${esc(vb.dataset.asin)} is a possible match again.`);
+      return;
+    }
+    if (k === 'notfound') { it.match = { status: 'notfound', at: nowIso() }; it.updatedAt = nowIso(); saveRetail(); afterChange(it, 'Marked Not found on Amazon.'); return; }
+    if (k === 'unnotfound') { it.match = {}; saveRetail(); renderAll(); return; }
+    if (k === 'unconfirm') { dropConfirmUpc(it.match.asin); it.match = {}; syncOffer(it); saveRetail(); afterChange(it, 'Confirmation undone — this product is Needs review again.'); return; }
+    if (k === 'dealcheck') { openDeal(it); return; }
+    if (k === 'wtb') { A.openDealCheck(it.match.asin).then(() => A.switchTab('wtb')); return; }
+    if (k === 'buy') { addToBuy(it); return; }
+  });
+  document.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (f.matches('#verifySection form[data-v="addform"]')) {
+      e.preventDefault();
+      const it = activeItem();
+      if (it && addAsinTo(it, f.querySelector('[data-in="asin"]').value)) renderAll();
+    } else if (f.matches('#verifySection form.vedit')) {
+      e.preventDefault();
+      const it = byId(f.dataset.id);
+      if (it && saveEdit(it, f)) { V.edit = false; afterChange(it, 'Saved the details.'); }
+    } else if (f.id === 'rqAddForm') {
+      e.preventDefault();
+      addByHand(f);
+    }
+  });
+  for (const id of ['#rqShow', '#rqQ', '#rqSort']) { const el = $(id); if (el) el.addEventListener(id === '#rqQ' ? 'input' : 'change', renderQueue); }
+  // Re-render when data changes, but not while you're typing in the panel or a Review Queue row.
+  const typing = () => { const el = document.activeElement; return el && el.matches('input, select, textarea') && el.closest('#verifySection, #rqItems, #rqAddForm'); };
+  document.addEventListener('apd:store', () => { if (A.Store.loaded && !typing()) renderAll(); });
+  document.addEventListener('apd:settings', renderAll);
+  A.storeReady.then(renderAll);
+
+  Object.assign(A, { retailAddToBuy: (id) => { const it = byId(id); if (it) addToBuy(it); }, receiveRetail, receiveAmazon, retailFinderRows: finderRows, retailDeal, retailIssues: issuesOf, activeRetail: activeItem, setActiveRetail: (id) => { setActive(id); renderAll(); } });
+  A.receiveOffer = receiveRetail; // older extension versions
+})();

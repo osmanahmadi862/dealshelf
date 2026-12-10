@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DealShelf">
+  <rect width="64" height="64" rx="14" fill="#13294b"/>
+  <!-- box -->
+  <rect x="17" y="15" width="30" height="25" rx="3" fill="#14b8a6"/>
+  <path d="M17 23.5h30" stroke="#0d7f73" stroke-width="2.5"/>
+  <rect x="28.5" y="15" width="7" height="10" fill="#ccfbf1"/>
+  <!-- shelf -->
+  <rect x="9" y="41" width="46" height="5" rx="2" fill="#e8eef7"/>
+  <path d="M17 46v9M47 46v9" stroke="#e8eef7" stroke-width="4" stroke-linecap="round"/>
+</svg>
