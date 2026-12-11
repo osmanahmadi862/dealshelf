@@ -138,14 +138,18 @@
   function decodeImage(img, rows = [0.5, 0.42, 0.58, 0.35, 0.65]) {
     const { width, height, data } = img;
     const line = new Float32Array(width);
-    for (const f of rows) {
-      const y = Math.min(height - 1, Math.max(0, Math.round(height * f)));
-      for (let x = 0; x < width; x++) {
-        const o = (y * width + x) * 4;
-        line[x] = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+    // Real phone photos are often tilted. Try horizontal lines first, then diagonals
+    // through the middle third. Each line is still checked against the GTIN check digit.
+    for (const tilt of [0, -0.18, 0.18, -0.32, 0.32]) {
+      for (const f of (tilt ? [0.5, 0.4, 0.6] : rows)) {
+        for (let x = 0; x < width; x++) {
+          const y = Math.min(height - 1, Math.max(0, Math.round(height * (f + tilt * (x / width - 0.5)))));
+          const o = (y * width + x) * 4;
+          line[x] = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+        }
+        const r = decodeLine(line);
+        if (r) return r;
       }
-      const r = decodeLine(line);
-      if (r) return r;
     }
     return null;
   }

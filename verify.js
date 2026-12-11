@@ -207,7 +207,7 @@
       : unavailShow(it.origin === 'scan' ? 'Not entered — type the store price above' : 'The page showed no price — enter it with Edit details…');
     const codeTxt = code ? `${esc(code)} <span class="muted small">${it.upc ? 'UPC' : it.ean ? 'EAN' : 'GTIN'}</span>${fieldTag(it, it.upc ? 'upc' : it.ean ? 'ean' : 'gtin')}`
       : `<span class="unavail">UPC unavailable</span> <span class="row tight"><input data-in="upc" placeholder="Enter UPC" inputmode="numeric" maxlength="14"><button type="button" data-fix="upc" data-id="${it.id}">Save UPC</button></span>`;
-    const searchQ = code || it.title || '';
+    const searchQ = it.origin === 'scan' ? (it.title || code || '') : (code || it.title || '');
     const hist = (it.history || []).slice(-6).reverse();
     const scanForm = it.origin === 'scan' ? `<form class="row tight wrap scan-price" data-v="storeprice" data-id="${it.id}">
         <input data-in="store" list="storeList" placeholder="Store (e.g. Walmart)" value="${esc(it.store || '')}" style="width:150px">
@@ -216,7 +216,7 @@
         <button type="submit" class="primary">Save store price</button></form>` : '';
     return `<h4>${it.origin === 'scan' ? `Scanned item${it.store ? ' at ' + esc(it.store) : ''}` : esc(it.store || 'Retailer') + ' product'}</h4>${scanForm}
       <div class="vprod">${it.image ? `<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="noimg">No picture</div>'}
-        <div><div class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>` : esc(it.title || (it.origin === 'scan' ? 'Product name not known yet' : 'Untitled product'))}</div>${it.origin === 'scan' && !it.title ? '<div class="small muted">No connected source has details for this barcode. Each Amazon listing below shows its own details.</div>' : ''}
+        <div><div class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>` : esc(it.title || (it.origin === 'scan' ? 'Product name not known yet' : 'Untitled product'))}</div>${it.origin === 'scan' && it.scan && it.scan.catalogSource ? `<div class="small muted">Product details: ${esc(it.scan.catalogSource)}. Compare the item and pack size with Amazon before confirming.</div>` : ''}${it.origin === 'scan' && !it.title ? '<div class="small muted">No catalog entry for this barcode. Search Amazon by UPC or enter the product name with Edit details.</div>' : ''}
         ${it.readError ? `<div class="warn">The extension couldn’t read this page (${esc(it.readError)}). Fill in what you see.</div>` : ''}</div></div>
       ${dl([
         ['Price', priceTxt],
@@ -364,6 +364,7 @@
     else if (!V.sel || !live.some((c) => c.asin === V.sel)) V.sel = live.length === 1 ? live[0].asin : null;
     const code = Core.retailCode(it);
     const searches = Core.amazonSearches(it);
+    if (it.origin === 'scan' && it.title) searches.sort((a, b) => (a.key === 'title' ? -1 : b.key === 'title' ? 1 : 0));
     let right = '';
     if (st === 'confirmed') {
       const c = (it.candidates || []).find((x) => x.asin === it.match.asin) || { asin: it.match.asin, src: 'you', addedAt: it.match.at };
@@ -617,7 +618,7 @@
     if (sc.keepa === 'off') off.push('Keepa isn’t connected');
     if (sc.keepa === 'phone') off.push('Keepa needs the computer version');
     if (sc.upcitemdb === 'off') off.push('the free UPCitemdb lookup is off (Settings)');
-    if (sc.upcitemdb === 'phone') off.push('UPCitemdb needs the computer version');
+    if (sc.upcitemdb === 'phone' && sc.catalog !== 'found') off.push('the phone catalog had no product details');
     const found = [];
     if (sc.keepa === 'none') found.push('Keepa has no Amazon listing with this UPC');
     if (sc.upcitemdb === 'none') found.push('UPCitemdb doesn’t know this UPC');
@@ -631,14 +632,14 @@
   function scanSummary(it) {
     if (it.origin !== 'scan' || !it.scan) return '';
     const sc = it.scan;
-    const T = { found: (n) => `found ${n}`, none: () => 'nothing found', off: () => 'not connected', phone: () => 'not on the phone app', error: () => 'failed', noasin: () => 'product found, no ASIN', skip: () => 'not needed' };
+    const T = { found: (n) => `found ${n || ''}`.trim(), none: () => 'nothing found', off: () => 'not connected', offline: () => 'offline', phone: () => 'not on the phone app', error: () => 'failed', noasin: () => 'product found, no ASIN', skip: () => 'not needed' };
     const line = (name, k, n) => `<span class="ss ss-${k}">${esc(name)}: ${esc((T[k] || (() => k))(n))}</span>`;
     const live = (it.candidates || []).filter((c) => !c.rejectedAt);
     const counts = { confirmed: 0, uncertain: 0, different: 0 };
     for (const c of live) counts[verdictOf(it, c).verdict]++;
     return `<div class="scan-summary"><div class="small"><b>${esc(sc.type || 'Barcode')} ${esc(Core.retailCode(it) || '')}</b> scanned ${esc(fmtTime(sc.at))} · checked:
       ${line('Your products', sc.saved > 0 ? 'found' : 'none', sc.saved)} ${line('Supplier lists', sc.lists > 0 ? 'found' : 'none', sc.lists)}
-      ${line('Keepa', sc.keepa, sc.keepaN)} ${line('UPCitemdb', sc.upcitemdb)}</div>
+      ${line('Keepa', sc.keepa, sc.keepaN)} ${line('UPCitemdb', sc.upcitemdb)} ${sc.catalog ? line('Open product catalog', sc.catalog) : ''}</div>
       ${live.length ? `<div class="small">Amazon listings: <span class="vpill v-confirmed">${counts.confirmed} confirmed</span> <span class="vpill v-uncertain">${counts.uncertain} uncertain</span> <span class="vpill v-different">${counts.different} different</span></div>` : ''}
       ${sc.errors && sc.errors.length ? `<div class="small neg">${sc.errors.map(esc).join(' · ')}</div>` : ''}</div>`;
   }
@@ -686,11 +687,14 @@
     if (!b.code || !b.valid) { A.showBanner(esc(b.error || 'That isn’t a barcode number.'), 'error'); return null; }
     const it = scanItemFor(b);
     const keys = [b.code].concat(b.alts).map(Core.canonCode);
-    const sc = { at: nowIso(), code: b.code, type: b.type, source: o.source || 'typed', saved: 0, lists: 0, keepa: 'off', keepaN: 0, upcitemdb: 'off', errors: [] };
+    const sc = { at: nowIso(), code: b.code, type: b.type, source: o.source || 'typed', saved: 0, lists: 0, keepa: 'off', keepaN: 0, upcitemdb: 'off', catalog: null, errors: [] };
     A.showBanner(`Looking up ${esc(b.type)} ${esc(b.code)}…`);
     // 1. Your saved Amazon products with this UPC.
     for (const item of Object.values(Store.items)) {
-      if ((item.upcs || []).some((u) => keys.includes(Core.canonCode(u)))) { addCandidate(it, item.asin, 'saved-upc'); sc.saved++; }
+      if ((item.upcs || []).some((u) => keys.includes(Core.canonCode(u)))) {
+        addCandidate(it, item.asin, 'saved-upc'); sc.saved++;
+        fillScanned(it, { title: item.title, brand: item.brand, image: Core.safeImage(item.image) }, 'saved-upc');
+      }
     }
     // 2. Your supplier lists: product details and the ASIN in the row, if any.
     for (const l of Store.lists || []) {
@@ -699,6 +703,16 @@
         sc.lists++;
         fillScanned(it, { title: r.title, brand: r.brand, size: r.size, packCount: r.packSrc === 'csv' ? r.packCount : null }, 'csv');
         if (r.asin) addCandidate(it, r.asin, 'supplier-list');
+      }
+    }
+    // Public catalog details on a phone, when online. A catalog name/photo is only a lead,
+    // never evidence that an Amazon ASIN is the same item or that it has a known price.
+    if (PHONE && window.ProductLookup) {
+      const result = await window.ProductLookup.lookup(b.code);
+      sc.catalog = result.status;
+      if (result.item) {
+        fillScanned(it, { title: result.item.title, brand: result.item.brand, image: Core.safeImage(result.item.image) }, 'open-catalog');
+        sc.catalogSource = result.item.source;
       }
     }
     // 3. Keepa (computer version with a key): every Amazon listing with this UPC.

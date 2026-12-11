@@ -605,7 +605,7 @@
     };
   }
   // Pictures are shown only from Amazon's and Walmart's image servers (the page's privacy rules block others).
-  const IMAGE_HOSTS = ['m.media-amazon.com', 'images-na.ssl-images-amazon.com', 'i5.walmartimages.com', 'target.scene7.com'];
+  const IMAGE_HOSTS = ['m.media-amazon.com', 'images-na.ssl-images-amazon.com', 'i5.walmartimages.com', 'target.scene7.com', 'images.openfoodfacts.org', 'images.openproductsfacts.org'];
   function safeImage(raw) {
     if (!raw) return null;
     try {

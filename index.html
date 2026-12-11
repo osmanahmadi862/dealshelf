@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="dealshelf-version" content="e121fc7864db">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://m.media-amazon.com https://images-na.ssl-images-amazon.com https://i5.walmartimages.com https://target.scene7.com; connect-src 'self'; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
+  <meta name="dealshelf-version" content="9e3ff24aa310">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://m.media-amazon.com https://images-na.ssl-images-amazon.com https://i5.walmartimages.com https://target.scene7.com https://images.openfoodfacts.org https://images.openproductsfacts.org; connect-src 'self' https://world.openproductsfacts.org https://world.openfoodfacts.org; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DealShelf</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -53,7 +53,8 @@
       </div>
       <div id="phoneScanner" class="scanner" hidden>
         <video id="barcodeVideo" playsinline muted hidden></video>
-        <div class="row"><p id="barcodeMessage" class="muted small"></p><span class="grow"></span><button type="button" id="stopBarcodeScan" hidden>Stop camera</button></div>
+        <div class="row"><p id="barcodeMessage" class="muted small" role="status"></p><span class="grow"></span><button type="button" id="stopBarcodeScan" hidden>Stop camera</button><button type="button" id="barcodePhotoButton">Take barcode photo</button><input id="barcodePhoto" type="file" accept="image/*" capture="environment" hidden></div>
+        <p class="phone-only small muted">When online, DealShelf sends the barcode number to Open Products Facts and Open Food Facts to look for a name and picture. Your camera photo stays on this phone. Some products are not in these catalogs.</p>
       </div>
       <div class="lookup-actions" aria-label="Product actions">
         <button type="button" id="wtbBtn" disabled>Where to buy ↓</button>
@@ -558,7 +559,7 @@
           <p class="muted small">These need DealShelf running on a computer (start-dashboard.cmd). The phone never pretends to have them:</p>
           <ul class="tips">
             <li><b>Keepa</b> automatic prices, history, sales rank and demand. Record the Amazon price you see instead.</li>
-            <li><b>UPCitemdb</b> free retailer lookup in Find Where to Buy. The Walmart and Target search buttons still work.</li>
+            <li><b>UPCitemdb</b> retailer lookup in Find Where to Buy. The phone can look for barcode names and pictures in the separate Open Facts catalogs while online; Walmart and Target search buttons still work.</li>
             <li><b>Edge extension</b> (right-click → Send product to DealShelf). Add retailer products by hand in Product Finder → Review Queue.</li>
             <li>Opening <b>amzn.to / a.co</b> short links. Paste the full amazon.com address.</li>
           </ul>
@@ -732,6 +733,7 @@
   <script src="./chart.js"></script>
   <script src="./app.js"></script>
   <script src="./sourcing.js"></script>
+  <script src="./product-lookup.js"></script>
   <script src="./verify.js"></script>
   <script src="./buylist.js"></script>
   <script src="./winners.js"></script>

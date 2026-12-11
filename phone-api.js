@@ -1,6 +1,7 @@
 // DealShelf phone app: answers the page's /api/* requests on the phone itself, so DealShelf runs with
 // no computer and no server. Loaded only in the phone build (tools/build-phone.js), before app.js.
-// Your data is saved in this browser's storage (IndexedDB) on this phone and is never uploaded.
+// Your saved data is kept in this browser's storage (IndexedDB) on this phone. When online,
+// a scanned barcode number can be sent to the public Open Facts catalogs for item details.
 // Keepa, the UPCitemdb lookup and short-link opening need DealShelf's server on a computer, so here
 // they answer with a clear "not available on the phone" message instead of guessing.
 (() => {
