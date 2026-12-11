@@ -80,7 +80,60 @@
   };
 
   // Works offline after the first visit, and can be installed with "Add to Home Screen".
+  // Offline copy and updates. A new version downloads in the background whenever the app is opened or
+  // brought back to the screen. When it is ready: reload right away if you haven't started using the page
+  // yet, otherwise show a bar to load it when you're ready. Your saved data is not affected either way.
+  const versionMeta = document.querySelector('meta[name="dealshelf-version"]');
+  const pageVersion = versionMeta ? versionMeta.content : null;
+  const openedAt = Date.now();
+  let touched = false;
+  ['pointerdown', 'keydown'].forEach((ev) => window.addEventListener(ev, () => { touched = true; }, { capture: true, once: true }));
+  const reloadSoon = () => setTimeout(() => location.reload(), 700); // lets the last save finish
+  function updateBar() {
+    if (document.querySelector('.update-bar')) return;
+    const bar = document.createElement('div');
+    bar.className = 'update-bar';
+    bar.setAttribute('role', 'status');
+    bar.innerHTML = 'A new version of DealShelf is ready. Your data stays as it is. <button type="button" class="primary">Load it now</button>';
+    bar.querySelector('button').addEventListener('click', () => { bar.querySelector('button').disabled = true; reloadSoon(); });
+    document.body.insertBefore(bar, document.body.firstChild);
+  }
+  const sw = { reg: null, state: 'Not checked yet', at: null };
+  function showVersion() {
+    const el = document.getElementById('appVersion');
+    if (!el) return;
+    el.innerHTML = '';
+    el.append(`App version ${pageVersion || 'unknown'} · updates: ${sw.state}${sw.at ? ' (' + new Date(sw.at).toLocaleString() + ')' : ''} `);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'link'; b.textContent = 'Check for updates';
+    b.addEventListener('click', () => check(true));
+    el.append(b);
+  }
+  async function check(byYou) {
+    if (!sw.reg) return;
+    sw.state = 'checking…'; showVersion();
+    try {
+      await sw.reg.update();
+      const busy = sw.reg.installing || sw.reg.waiting;
+      sw.state = busy ? 'new version downloading — it loads by itself' : 'this is the newest version';
+    } catch { sw.state = navigator.onLine ? 'check failed, will try again' : 'offline, will check when online'; }
+    sw.at = Date.now(); showVersion();
+    void byYou;
+  }
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return; // first install: the page is already the newest
+      if (!touched && Date.now() - openedAt < 20000) reloadSoon(); else updateBar();
+    });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        sw.reg = reg;
+        check(false);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(false); });
+        setInterval(() => check(false), 30 * 60 * 1000);
+      }).catch(() => { sw.state = 'not available in this browser'; showVersion(); });
+      showVersion();
+    });
   }
 })();
