@@ -819,5 +819,5 @@ dialog.order-dlg { width: min(1180px, 97vw); }
 /* Phones: all five main tabs visible at once (short labels, two rows if a screen is very narrow). */
 @media (max-width: 640px) {
   .tabs { flex-wrap: wrap; overflow-x: visible; row-gap: 4px; justify-content: space-between; }
-  .tabs button { padding: 0 9px; }
+  .tabs button { padding: 0 6px; font-size: 14px; }
 }
