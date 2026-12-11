@@ -816,3 +816,8 @@ dialog.order-dlg { width: min(1180px, 97vw); }
 .compare .row.tight.scan-price input[data-in="store"] { flex: 1 1 150px; }
 .update-bar { position: sticky; top: 0; z-index: 50; background: var(--teal-soft); color: var(--teal-dark); border-bottom: 1px solid var(--teal-line); padding: 10px 16px; font-size: 14px; text-align: center; }
 .update-bar button { margin-left: 8px; }
+/* Phones: all five main tabs visible at once (short labels, two rows if a screen is very narrow). */
+@media (max-width: 640px) {
+  .tabs { flex-wrap: wrap; overflow-x: visible; row-gap: 4px; justify-content: space-between; }
+  .tabs button { padding: 0 9px; }
+}
