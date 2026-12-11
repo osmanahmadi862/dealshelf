@@ -198,7 +198,7 @@
 
     // An empty buy cost is MISSING, never $0: profit, ROI and the target verdict wait until it's entered.
     const bc = ov.buyCost;
-    r.buyCost = bc && typeof bc.value === 'number' && isFinite(bc.value) && bc.value >= 0 ? { value: bc.value, src: bc.src || 'manual', at: bc.at, note: bc.note } : null;
+    r.buyCost = bc && typeof bc.value === 'number' && isFinite(bc.value) && bc.value >= 0 ? { value: bc.value, src: bc.src || 'manual', at: bc.at, note: bc.note, parts: bc.parts || null } : null;
 
     // Inbound shipping
     if (ov.inbound) r.inbound = { value: ov.inbound.value, src: 'manual', at: ov.inbound.at };
@@ -281,7 +281,7 @@
     const s = input.trim();
     if (!s) return { error: 'Paste an Amazon URL or ASIN.' };
     if (/^[A-Z0-9]{10}$/i.test(s)) return { asin: s.toUpperCase() };
-    if (/^\d{12,13}$/.test(s)) return { code: s };
+    if (/^\d{8}$|^\d{11,14}$/.test(s.replace(/[\s-]/g, ''))) return { code: s.replace(/[\s-]/g, '') };
     let u;
     try { u = new URL(/^https?:\/\//i.test(s) ? s : 'https://' + s); } catch { return { error: 'That is not a URL or a 10-character ASIN.' }; }
     const host = u.hostname.toLowerCase();
@@ -319,6 +319,15 @@
     if (parsed.error) return showBanner(parsed.error, 'error');
     showBanner('');
     await storeReady;
+    // A barcode (UPC/EAN/GTIN) opens the scan result: product details and the possible Amazon listings.
+    if (parsed.code && window.APD.scanCode) {
+      const btn = $('#lookupBtn');
+      btn.disabled = true; btn.textContent = 'Looking up…';
+      try { await window.APD.scanCode(parsed.code, { source: 'typed' }); }
+      catch (e) { showBanner('Barcode lookup failed: ' + esc(e.message), 'error'); }
+      finally { btn.disabled = false; btn.textContent = 'Check deal'; }
+      return;
+    }
     const btn = $('#lookupBtn');
     btn.disabled = true;
     btn.textContent = 'Looking up…';
@@ -572,7 +581,7 @@
     if (bc && bc.match) {
       const m = bc.match;
       return m.confirmed
-        ? { ok: true, src: 'confirmed', text: `Confirmed by you${m.at ? ' ' + when(m.at) : ''}: ${esc(m.ref || 'the offer')} is this Amazon product.` }
+        ? { ok: true, src: 'confirmed', text: m.by === 'upc' ? `Matched by UPC${m.at ? ' ' + when(m.at) : ''}: ${esc(m.ref || 'the item')} carries the same UPC as this Amazon listing.${m.packsAssumed ? ' <b>Pack counts not checked yet.</b>' : ''}` : `Confirmed by you${m.at ? ' ' + when(m.at) : ''}: ${esc(m.ref || 'the offer')} is this Amazon product.` }
         : { ok: false, src: 'review', text: `${esc(m.ref || 'This offer')} is not a confirmed match yet — confirm it in the Amazon Verification panel or with <b>Check match…</b> in Where to Buy.` };
     }
     const it = Store.items[asin];
@@ -637,6 +646,8 @@
 
     syncTargets();
     renderResults(r);
+    renderDealSheet(r, dm);
+    renderSales();
     renderScenarios(r);
     renderChart(r);
     updateCustom(r);
@@ -694,6 +705,100 @@
       ${warn.map((w) => `<div class="warn">${esc(w)}</div>`).join('')}`;
     const fb = $('#focusBuyCost');
     if (fb) fb.addEventListener('click', () => { const el = $('#buyCost'); el.scrollIntoView({ block: 'center' }); el.focus(); });
+  }
+
+
+  // ---------- Deal analysis: every cost line with its source and time, and what blocks "Ready to buy" ----------
+  function renderDealSheet(r, dm) {
+    const card = $('#dealSheetCard');
+    if (!card) return;
+    if (!S.product || !r.sell) { card.hidden = true; return; }
+    card.hidden = false;
+    const bc = S.ov.buyCost || {};
+    const P = r.buyCost && r.buyCost.parts ? r.buyCost.parts : null;
+    const n = r.now;
+    const ok = r.verdictReady;
+    const units = Math.max(1, Math.round(num($('#plannedUnits') && $('#plannedUnits').value) || 1));
+    const feeMissing = r.mode === 'FBA' ? Boolean(r.fee.missing) : !(r.fbmShip.value > 0) && r.fbmShip.src === 'default';
+    const m = bc.match || null;
+    const matchState = dm.ok ? 'confirmed' : 'uncertain';
+    const sheet = Core.dealSheet({
+      sell: { value: r.sell.value, src: r.sell.src, at: r.sell.at || r.sell.checkedAt || (r.sell.src === 'keepa' ? S.product.keepaLastUpdate : null) },
+      buy: r.buyCost ? { value: r.buyCost.value, src: r.buyCost.src, at: r.buyCost.at } : null,
+      parts: P, fees: { missing: feeMissing }, mode: r.mode, match: matchState, packsAssumed: Boolean(m && m.packsAssumed),
+      profit: ok ? n.profit : null, roi: ok ? n.roi : null, margin: ok ? n.margin : null,
+      plannedUnits: units, targetProfit: settings.targetProfit, targetRoi: settings.targetRoi, staleDays: settings.staleDays || 7,
+    });
+    const cls = sheet.ready ? 'ready-yes' : sheet.status.startsWith('Checks pass') ? 'ready-target' : 'ready-no';
+    $('#dealReady').innerHTML = `<span class="ready-badge ${cls}">${sheet.ready ? '✓ ' : ''}${esc(sheet.status)}</span>`;
+    const src = (s, at) => { const t = at || (s === 'keepa' ? S.product.keepaLastUpdate : null); return `${badge(s)} ${t ? esc(fmtTime(t)) : s === 'default' ? '<span class="muted">from Settings</span>' : '<span class="muted">no date</span>'}`; };
+    const na = (t) => `<span class="na">${esc(t)}</span>`;
+    const rows = [];
+    const row = (label, val, source, cls2 = '') => rows.push(`<tr class="${cls2}"><td>${label}</td><td class="num">${val}</td><td class="src">${source}</td></tr>`);
+    row('Amazon selling price', money(r.sell.value), src(r.sell.src, r.sell.at || r.sell.checkedAt || (r.sell.src === 'keepa' ? S.product.keepaLastUpdate : null)));
+    if (P) {
+      row('Where to buy', P.url ? `<a href="${esc(P.url)}" target="_blank" rel="noopener noreferrer">${esc(P.store || 'Supplier')} ↗</a>` : esc(P.store || '—'), P.ref ? esc(P.ref) : '');
+      row(`Supplier price${P.caseQty > 1 ? ' (per unit)' : ''}`, P.price != null ? money(P.price) : na('missing'), src(P.priceSrc, P.checkedAt));
+      if (P.ratio && P.ratio !== 1) row('Supplier units per Amazon unit', esc(String(+P.ratio.toFixed(3))), badge('calc'));
+      row('Shipping to you', `${money(P.shipping || 0)}${P.buyQty > 1 ? ` <span class="sub">for ${esc(P.buyQty)}</span>` : ''}`, P.shipping ? src(P.priceSrc, P.checkedAt) : `${badge(P.priceSrc)} <span class="muted">none entered</span>`);
+      row(`Sales tax (${esc(P.taxPct || 0)}%)`, sheet.taxPerUnit != null ? money(sheet.taxPerUnit) : na('—'), P.taxPct ? badge(P.priceSrc === 'csv' ? 'default' : P.priceSrc) : `${badge('default')} <span class="muted">0% — set in Settings</span>`);
+    } else if (r.buyCost) {
+      row('Where to buy', na('Not recorded — the cost was typed in'), '');
+    }
+    row('<b>Delivered cost per Amazon unit</b>', r.buyCost ? `<b>${money(r.buyCost.value)}</b>` : na('missing'), r.buyCost ? src(r.buyCost.src, r.buyCost.at) : badge('missing'));
+    const stock = P ? Core.stockState(P.stock) : null;
+    if (P) row('Stock at supplier', stock ? esc(stock) + (P.stock && P.stock !== stock ? ` <span class="sub">${esc(P.stock)}</span>` : '') : na('Unknown'), stock ? src(P.priceSrc, P.checkedAt) : '');
+    if (sheet.plan) {
+      const pl = sheet.plan;
+      const mins = [P.caseQty > 1 ? `case of ${P.caseQty}` : '', P.minUnits ? `min ${P.minUnits} units` : '', P.minDollars ? `min ${money(P.minDollars)}` : ''].filter(Boolean).join(' · ') || 'no minimum recorded';
+      row('Quantity to order', `${esc(pl.supplierUnits)} supplier unit${pl.supplierUnits === 1 ? '' : 's'}`, `<span class="muted">${esc(mins)}${pl.notes && pl.notes.length ? ' — ' + esc(pl.notes.join('; ')) : ''}</span>`);
+      if (pl.total != null) row('Order total (with tax and shipping)', money(pl.total), badge('calc'));
+    } else row('Quantity / minimum order', `${units} Amazon unit${units === 1 ? '' : 's'}`, P ? '' : '<span class="muted">no supplier minimum recorded</span>');
+    row('Prep', money(r.prep.value), src(r.prep.src, r.prep.at));
+    if (r.mode === 'FBA') row('Shipping to Amazon', money(r.inbound.value), src(r.inbound.src, r.inbound.at));
+    else row('Shipping to the customer (FBM)', money(r.fbmShip.value), src(r.fbmShip.src, r.fbmShip.at));
+    if (r.other.value) row('Other costs', money(r.other.value), src(r.other.src, r.other.at));
+    if (n) {
+      row(`Amazon referral fee (${(+r.refPct.value).toFixed(1)}%)`, money(n.referral), src(r.refPct.src, r.refPct.at));
+      if (r.mode === 'FBA') row('Amazon FBA fee', r.fee.missing ? '<span class="neg">missing</span>' : money(n.fulfillment), r.fee.missing ? badge('missing') : src(r.fee.src, r.fee.at));
+    }
+    row('Profit per unit', ok ? `<span class="${signCls(n.profit)}">${money(n.profit)}</span>` : na('—'), badge('calc'), 'total');
+    row('Margin', ok ? pctFmt(n.margin) : na('—'), badge('calc'), 'sub');
+    row('ROI', ok ? pctFmt(n.roi) : na('—'), badge('calc'), 'sub');
+    row('Break-even Amazon price', ok ? money(r.breakEven) : na('—'), badge('calc'), 'sub');
+    const tp = sheet.totalProfit;
+    row(`Total profit for ${sheet.plan ? sheet.plan.amazonUnits || units : units} planned unit${units === 1 ? '' : 's'}`, tp != null ? `<b class="${signCls(tp)}">${money(tp)}</b>` : na('—'), badge('calc'), 'total');
+    const flags = sheet.flags.map((f) => `<li class="${f.blocking ? 'block' : 'note'}">${esc(f.text)}</li>`).join('');
+    $('#dealSheet').innerHTML = `${flags ? `<ul class="flag-list">${flags}</ul>` : '<p class="pos small">Every check passed: confirmed match, fees, fresh prices and stock.</p>'}
+      <table class="data ds-table"><thead><tr><th>Item</th><th class="num">Amount</th><th>Source · last checked</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+      <p class="hint">“Ready to buy” needs a confirmed match, the Amazon fee, prices checked within ${esc(settings.staleDays || 7)} days, stock that isn’t out, and your profit and ROI targets.</p>`;
+  }
+
+  // ---------- Sales & revenue: measured where a source provides them, labelled estimates otherwise ----------
+  function renderSales() {
+    const card = $('#salesCard');
+    if (!card) return;
+    if (!S.product || !S.product.asin) { card.hidden = true; return; }
+    card.hidden = false;
+    const own = [];
+    for (const t of Store.testBuys || []) if (t.asin === S.product.asin) for (const s of t.sales || []) own.push(s);
+    const e = Core.salesEstimate(S.product, { own });
+    const cell = (v, isMoney) => {
+      if (v.value == null) return '<span class="na">Unavailable</span>';
+      const shown = isMoney ? money(v.value) : Number(v.value).toLocaleString('en-US');
+      return `<div class="big">${v.min ? 'at least ' : ''}${shown}</div><div class="kind-${v.kind}">${esc(v.kind)}${v.kind === 'estimate' ? ' · ' + esc(v.confidence) + ' confidence' : ''}</div>`;
+    };
+    const how = (v) => (v.value == null ? '' : `<div class="small">${esc(v.method)}</div><div class="small muted">${esc(v.source)}${v.at ? ' · ' + esc(fmtTime(v.at)) : ''}</div>`);
+    const per = [['week', 'Past week'], ['month', 'Past month'], ['year', 'Past year']];
+    const body = per.map(([k, lbl]) => {
+      const p = e.periods[k];
+      return `<tr><th>${lbl}</th><td>${cell(p.units)}${how(p.units)}</td><td>${cell(p.revenue, true)}${how(p.revenue)}</td></tr>`;
+    }).join('');
+    const ownRows = per.map(([k, lbl]) => { const o = e.own[k]; return o ? `<tr><th>${lbl}</th><td>${o.units}</td><td>${money(o.revenue)}</td></tr>` : ''; }).join('');
+    const why = !e.hasDemand ? `<p class="small muted">${esc(e.periods.month.units.why)}${!PHONE && !canKeepa() ? ' Connect Keepa in Settings to see Amazon’s “bought in past month” figure and sales-rank drops.' : PHONE ? ' Keepa works in the computer version.' : ''}</p>` : '';
+    $('#salesBody').innerHTML = `<p class="small">All sellers on this Amazon listing combined (not your own sales).</p>
+      <table class="sales-grid"><thead><tr><th></th><th>Units sold</th><th>Estimated Amazon revenue</th></tr></thead><tbody>${body}</tbody></table>${why}
+      ${ownRows ? `<h4 class="group-title">Your own sales (Test Buy Tracker)</h4><table class="sales-grid"><thead><tr><th></th><th>Units</th><th>Revenue</th></tr></thead><tbody>${ownRows}</tbody></table><p class="small"><span class="kind-measured">measured</span> from the sales you entered.</p>` : ''}`;
   }
 
   const stamp = (at) => (at ? `<span class="sub">${esc(fmtTime(at))}</span>` : '');
@@ -1466,6 +1571,8 @@
     if (name === 'wtb') tab = 'single';
     else if (SUB_ALIAS[name]) tab = 'finder';
     $$('button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    const ab = document.querySelector(`button[data-tab="${tab}"]`);
+    if (ab && ab.scrollIntoView && ab.parentElement.scrollWidth > ab.parentElement.clientWidth) ab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $$('.tab-panel').forEach((p) => { p.hidden = p.id !== 'tab-' + tab; });
     if (tab === 'single') renderChart(S.lastResolved);
     document.dispatchEvent(new CustomEvent('apd:tab', { detail: tab }));

@@ -399,7 +399,8 @@
     if (p) {
       const f = o.offer || {};
       ov = { buyCost: { value: buyCost, src: o.kind === 'csv' ? 'csv' : o.priceSrc === 'page' ? 'page' : 'manual', at: o.checkedAt, note: `${o.ref}${ratio !== 1 ? ` × ${fmtRatio(ratio)}` : ''}${o.shipping ? ' + shipping' : ''}${o.taxPct ? ` + ${o.taxPct}% tax` : ''}`,
-        match: { confirmed: Boolean(o.confirmed), at: f.matchConfirmedAt || (o.kind === 'csv' && o.confirmed ? o.confirmedAt : null) || null, ref: o.kind === 'csv' ? o.ref : `${o.store}${f.walmartId ? ' item ' + f.walmartId : f.targetId ? ' item ' + f.targetId : ''}`, store: o.store, url: o.url || null, offerId: o.id || null, retailId: f.retailId || null } } };
+        parts: { store: o.store || null, url: o.url || null, price: o.price, shipping: o.shipping || 0, taxPct: o.taxPct || 0, buyQty: o.buyQty || 1, ratio, stock: o.stock || null, checkedAt: o.checkedAt || null, priceSrc: o.kind === 'csv' ? 'csv' : o.priceSrc || 'manual', caseQty: o.casePack || 0, casePrice: o.casePrice || null, minUnits: (o.offer && o.offer.minUnits) || 0, minDollars: (o.offer && o.offer.minDollars) || 0, ref: o.ref },
+        match: { by: (o.offer && o.offer.matchBy) || (o.confirmed ? 'you' : null), packsAssumed: Boolean(o.offer && o.offer.packsAssumed), confirmed: Boolean(o.confirmed), at: f.matchConfirmedAt || (o.kind === 'csv' && o.confirmed ? o.confirmedAt : null) || null, ref: o.kind === 'csv' ? o.ref : `${o.store}${f.walmartId ? ' item ' + f.walmartId : f.targetId ? ' item ' + f.targetId : ''}`, store: o.store, url: o.url || null, offerId: o.id || null, retailId: f.retailId || null } } };
       r = A.resolve(p, Object.assign(A.freshOverrides(), ov));
     }
     return { ratio, base, unitDelivered: round2(unitDelivered), buyCost, minOrder, minOrderNote, r, ov, amzPackKnown: Boolean(amzPack) };
@@ -925,6 +926,17 @@
     if (W.asin) A.switchTab('wtb');
   }
 
+  // The cost of a supplier-list row, with where it comes from and whether you confirmed the match,
+  // so Deal Check shows the full breakdown and the right match status.
+  function listBuyCost(list, row, buy, ratio, confirmed, dec) {
+    return {
+      value: buy, src: 'csv', at: row.checkedAt || list.importedAt, note: `${list.name} row ${row.n}${ratio !== 1 ? ` × ${fmtRatio(ratio)}` : ''}`,
+      parts: { store: row.store || list.name, url: safeUrl(row.url), price: row.unitCost, shipping: 0, taxPct: 0, buyQty: 1, ratio, stock: row.stock || null, checkedAt: row.checkedAt || list.importedAt, priceSrc: 'csv', caseQty: row.casePack || 0, casePrice: row.casePrice || null, minUnits: 0, minDollars: 0, ref: `${list.name} row ${row.n}` },
+      // Only a confirmed match travels: an unconfirmed row keeps Deal Check's own “I checked it” box.
+      match: !confirmed ? undefined : { confirmed: true, by: 'you', at: (dec && dec.at) || null, ref: `${list.name} row ${row.n}`, store: row.store || list.name, url: safeUrl(row.url) },
+    };
+  }
+
   // ================= Product Finder =================
   const F = { rows: [], sort: { key: 'profit', dir: -1 }, dirty: true };
 
@@ -939,11 +951,11 @@
         // A row without a cost stays without one: never counted as $0.
         const buy = row.unitCost != null && isFinite(row.unitCost) ? round2(row.unitCost * ratio) : null;
         const ov = A.freshOverrides();
-        if (buy != null) ov.buyCost = { value: buy, src: 'csv', at: row.checkedAt || list.importedAt, note: `${list.name} row ${row.n}${ratio !== 1 ? ` × ${fmtRatio(ratio)}` : ''}` };
-        if (row.sell && !(p && Core.amazonPrice(p))) { ov.sellRef = 'manual'; ov.sellManual = { value: row.sell, src: 'csv', note: `${list.name} row ${row.n}` }; }
-        const r = A.resolve(p, ov);
         const dec = Store.decisions[list.id + ':' + row.n];
         const matchStatus = dec && dec.reject ? 'notmatch' : dec && asin && dec.asin === asin ? 'confirmed' : asin ? 'review' : 'notfound';
+        if (buy != null) ov.buyCost = listBuyCost(list, row, buy, ratio, matchStatus === 'confirmed', dec);
+        if (row.sell && !(p && Core.amazonPrice(p))) { ov.sellRef = 'manual'; ov.sellManual = { value: row.sell, src: 'csv', note: `${list.name} row ${row.n}` }; }
+        const r = A.resolve(p, ov);
         const okL = matchStatus === 'confirmed' && r.verdictReady && r.sell && r.sell.src !== 'csv';
         rows.push({
           kind: 'list', source: list.name, store: row.store || list.name, matchStatus, stock: row.stock || null, title: (p && p.title) || row.title, brand: (p && p.brand) || row.brand, size: (p && p.size) || row.size,
@@ -1346,7 +1358,7 @@
       x.ratio = Core.packRatio(p.packCount, m.supplierPack);
       x.buy = round2(row.unitCost * x.ratio);
       const ov = A.freshOverrides();
-      ov.buyCost = { value: x.buy, src: 'csv', at: row.checkedAt || list.importedAt, note: `${list.name} row ${row.n}${x.ratio !== 1 ? ` × ${fmtRatio(x.ratio)}` : ''}` };
+      ov.buyCost = listBuyCost(list, row, x.buy, x.ratio, m.how === 'confirmed', Store.decisions[list.id + ':' + row.n]);
       if (!Core.amazonPrice(p)) {
         if (row.sell > 0) {
           ov.sellRef = 'manual';
@@ -1682,6 +1694,9 @@
   document.addEventListener('apd:settings', onData);
 
   A.editItem = editItem;
+  // For Winning Products: the same rows and checks Product Finder uses.
+  A.finderData = () => { buildFinder(); F.dirty = true; return F.rows.map((x) => ({ x, a: assessRow(x) })); };
+  A.finderToBuyList = finderToBuyList;
   A.openWhereToBuy = openWhereToBuy;
   A.offerRowsFor = (p) => offerRows(p);
   A.scanReviewCount = () => (SC.ran ? SC.rows.filter((x) => !x.ready && x.p).length : null);

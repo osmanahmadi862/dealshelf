@@ -72,5 +72,21 @@
     A.storeReady.then(() => showBanner(`Backup restored. Your previous data was saved as <b>${esc(restored)}</b>.`));
   }
   A.storeReady.then(renderInfo);
+
+  // An old copy of the phone app (built with --moved-to): DealShelf now lives at another address.
+  // Data on a phone belongs to one web address, so it has to be carried over with a backup file.
+  const movedMeta = document.querySelector('meta[name="dealshelf-moved-to"]');
+  const movedTo = movedMeta && /^https:\/\//.test(movedMeta.content) ? movedMeta.content : null;
+  if (movedTo) {
+    const bar = document.createElement('div');
+    bar.className = 'moved-bar';
+    bar.innerHTML = `<b>DealShelf has moved to <a href="${esc(movedTo)}" rel="noopener">${esc(movedTo.replace(/^https:\/\//, '').replace(/\/$/, ''))}</a>.</b>
+      Your data is saved at this old address and doesn’t move by itself:
+      <b>1.</b> <button type="button" class="primary" id="movedBackup">Save a backup</button>
+      <b>2.</b> open the new address and add it to your home screen
+      <b>3.</b> there, Settings → Your data → <b>Restore from a backup file</b>.`;
+    document.body.insertBefore(bar, document.body.firstChild);
+    bar.querySelector('#movedBackup').addEventListener('click', () => $('#backupExport').click());
+  }
   document.addEventListener('apd:store', () => { clearTimeout(renderInfo.t); renderInfo.t = setTimeout(renderInfo, 500); });
 })();

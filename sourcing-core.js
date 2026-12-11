@@ -376,13 +376,13 @@
     return out;
   }
 
-  const ITEM_FIELDS = ['title', 'brand', 'size', 'packCount', 'category', 'image'];
+  const ITEM_FIELDS = ['title', 'brand', 'size', 'color', 'packCount', 'category', 'image'];
 
   // Merge a Keepa product into a stored item, never overwriting fields you entered yourself.
   function itemFromKeepa(existing, p, nowIso) {
     const it = existing ? JSON.parse(JSON.stringify(existing)) : { asin: p.asin, upcs: [], fieldSrc: {}, createdAt: nowIso };
     it.fieldSrc = it.fieldSrc || {};
-    const vals = { title: p.title, brand: p.brand, size: p.size, packCount: p.packCount, category: p.rootCategory || p.category, image: p.image };
+    const vals = { title: p.title, brand: p.brand, size: p.size, color: p.color, packCount: p.packCount, category: p.rootCategory || p.category, image: p.image };
     for (const f of ITEM_FIELDS) {
       if (it.fieldSrc[f] !== 'manual' && vals[f] != null && vals[f] !== '') { it[f] = vals[f]; it.fieldSrc[f] = 'keepa'; }
     }
@@ -396,6 +396,8 @@
       salesRank: p.salesRank || null,
       offerCountNew: p.offerCountNew != null ? p.offerCountNew : null,
       monthlySold: p.monthlySold || null,
+      monthlySoldHistory: Array.isArray(p.monthlySoldHistory) ? p.monthlySoldHistory.slice(-24) : [],
+      salesRankDrops: p.salesRankDrops || null,
       fbaFee: p.keepaFbaFee,
       referralPct: p.keepaReferralPct,
       subcategory: p.category,
@@ -410,7 +412,7 @@
     return {
       asin, found: true, title: null, brand: null, size: null, packCount: null, image: null, category: null, rootCategory: null,
       upcList: [], eanList: [], dims: null, keepaFbaFee: null, keepaReferralPct: null, salesRank: null, offerCountNew: null,
-      monthlySold: null, prices: {}, history: { buyBox: [], amazon: [], newLowest: [] }, keepaLastUpdate: null,
+      monthlySold: null, monthlySoldHistory: [], salesRankDrops: null, prices: {}, history: { buyBox: [], amazon: [], newLowest: [] }, keepaLastUpdate: null,
       keepaLastPriceChange: null, fetchedAt: null,
     };
   }
@@ -424,6 +426,7 @@
       const k = item.keepa;
       Object.assign(base, {
         prices: k.prices || {}, salesRank: k.salesRank, offerCountNew: k.offerCountNew, monthlySold: k.monthlySold,
+        monthlySoldHistory: k.monthlySoldHistory || [], salesRankDrops: k.salesRankDrops || null,
         keepaFbaFee: k.fbaFee, keepaReferralPct: k.referralPct, keepaLastUpdate: k.lastUpdate, fetchedAt: k.fetchedAt,
         category: k.subcategory || null, dims: item.dims || null, fromSnapshot: true,
       });
@@ -579,7 +582,8 @@
     }).sort((a, b) => (a.ageDays == null ? 1e9 : a.ageDays) - (b.ageDays == null ? 1e9 : b.ageDays));
     const upc = String(raw.upc || raw.ean || '').replace(/\D/g, '') || null;
     return {
-      upc, ean: raw.ean || null, title: raw.title || null, brand: raw.brand || null, size: raw.size || null, color: raw.color || null,
+      upc, ean: raw.ean || null, title: raw.title || null, brand: raw.brand || null, model: raw.model || null, size: raw.size || null, color: raw.color || null,
+      asin: cleanAsin(raw.asin), category: raw.category || null,
       packCount: raw.title ? parsePack(raw.title) : null, images: (raw.images || []).map(safeImage).filter(Boolean).slice(0, 4), offers,
     };
   }
@@ -791,6 +795,266 @@
     return { level, basis: basis || 'Title only', similarity: sim, agree, conflicts, unknown };
   }
 
+  // ---------- barcodes ----------
+  // GS1 check digit (UPC-A, UPC-E expanded, EAN-8, EAN-13, GTIN-14).
+  function gtinCheckOk(code) {
+    const d = String(code || '');
+    if (!/^\d{8}$|^\d{12,14}$/.test(d)) return false;
+    let sum = 0;
+    for (let i = d.length - 2, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) sum += +d[i] * w;
+    return (10 - (sum % 10)) % 10 === +d[d.length - 1];
+  }
+  // UPC-E (8 digits: number system, 6 digits, check) -> the 12-digit UPC-A it stands for.
+  function upcEtoA(e) {
+    const d = String(e || '').replace(/\D/g, '');
+    if (d.length !== 8 || !/^[01]/.test(d)) return null;
+    const ns = d[0]; const m = d.slice(1, 7); const chk = d[7]; const x = +m[5];
+    let body;
+    if (x <= 2) body = ns + m[0] + m[1] + m[5] + '0000' + m[2] + m[3] + m[4];
+    else if (x === 3) body = ns + m.slice(0, 3) + '00000' + m[3] + m[4];
+    else if (x === 4) body = ns + m.slice(0, 4) + '00000' + m[4];
+    else body = ns + m.slice(0, 5) + '0000' + m[5];
+    const a = body + chk;
+    return gtinCheckOk(a) ? a : null;
+  }
+  // A scanned or typed barcode: which kind it is, whether its check digit is right, and other forms of the
+  // same number to look for (an EAN-13 starting with 0 is also a UPC-A; a UPC-E stands for a UPC-A).
+  // format: what the camera reported (upc_a, upc_e, ean_8, ean_13), when known.
+  function readBarcode(raw, format) {
+    const d = String(raw == null ? '' : raw).replace(/\D/g, '');
+    const out = { code: null, type: null, valid: false, alts: [], error: null };
+    if (format === 'upc_e' || (d.length === 8 && !format && !gtinCheckOk(d) && upcEtoA(d))) {
+      const a = upcEtoA(d);
+      if (!a) { out.error = 'That UPC-E barcode didn’t read correctly. Scan it again or type the number.'; return out; }
+      return Object.assign(out, { code: a, type: 'UPC-E', valid: true, alts: [d] });
+    }
+    if (d.length === 11 && gtinCheckOk('0' + d)) return Object.assign(out, { code: '0' + d, type: 'UPC-A', valid: true, alts: [] });
+    const TYPE = { 8: 'EAN-8', 12: 'UPC-A', 13: 'EAN-13', 14: 'GTIN-14' };
+    if (!TYPE[d.length]) { out.error = 'A barcode number has 8, 12, 13 or 14 digits.'; return out; }
+    out.code = d; out.type = TYPE[d.length]; out.valid = gtinCheckOk(d);
+    if (!out.valid) out.error = `The last digit of ${d} doesn’t match the rest (check digit). Scan it again, or check the number you typed.`;
+    if (d.length === 13 && d[0] === '0') out.alts.push(d.slice(1));
+    if (d.length === 14 && d.startsWith('00')) out.alts.push(d.slice(2));
+    if (d.length === 8 && /^[01]/.test(d)) { const a = upcEtoA(d); if (a) out.alts.push(a); }
+    return out;
+  }
+
+  // ---------- scan results: is this Amazon listing the scanned product? ----------
+  // Turns the match details into one of three answers the scan screen shows:
+  //   confirmed  you confirmed it, or the Amazon listing itself carries the scanned UPC with nothing conflicting
+  //   uncertain  might be the same product: compare and confirm
+  //   different  something important differs (UPC, brand, model, size, pack count), or you rejected it
+  const HARD_CONFLICT = /UPC|Brand|Model|Size|Pack/;
+  function matchVerdict(conf, o = {}) {
+    conf = conf || { agree: [], conflicts: [], unknown: [], level: 'None', basis: 'Not enough details' };
+    if (o.rejected) return { verdict: 'different', label: 'Different', why: ['You marked it not a match'] };
+    if (o.confirmed) return { verdict: 'confirmed', label: 'Confirmed', why: [o.confirmed === 'upc' ? 'The Amazon listing carries the scanned UPC and nothing else conflicts' : 'Confirmed by you'] };
+    const hard = conf.conflicts.filter((c) => HARD_CONFLICT.test(c));
+    if (hard.length) return { verdict: 'different', label: 'Different', why: hard };
+    if (conf.conflicts.length) return { verdict: 'uncertain', label: 'Uncertain', why: conf.conflicts };
+    if (conf.level === 'High') return { verdict: 'uncertain', label: 'Likely the same — confirm', why: conf.agree };
+    return { verdict: 'uncertain', label: 'Uncertain', why: conf.agree.length ? conf.agree.concat(conf.unknown.map((u) => u + ' not known')) : ['Not enough details to compare'] };
+  }
+  // The one listing DealShelf can match automatically: its own UPC list (from Keepa or the Amazon page,
+  // not from an earlier confirmation) contains the scanned code and nothing conflicts. Several such
+  // listings, or none, means you choose.
+  //   cands: [{ asin, product, upcFromAmazon: boolean }]
+  function autoMatch(scanned, cands) {
+    const code = canonCode(retailCode(scanned));
+    if (!code) return { asin: null, reason: 'nocode' };
+    const strong = cands.filter((c) => {
+      if (!c.upcFromAmazon || !c.product) return false;
+      const ac = [].concat(c.product.upcList || [], c.product.eanList || []).map(canonCode);
+      if (!ac.includes(code)) return false;
+      return matchConfidence(scanned, c.product).conflicts.length === 0;
+    });
+    if (strong.length === 1) return { asin: strong[0].asin, reason: 'upc' };
+    if (strong.length > 1) return { asin: null, reason: 'several', count: strong.length };
+    return { asin: null, reason: cands.length ? 'unproven' : 'none' };
+  }
+
+  // ---------- deal analysis: every cost, the totals and what blocks "Ready to buy" ----------
+  //   x: { sell: {value, src, at}, buy: {value (delivered cost of one Amazon unit), src, at} | null,
+  //        parts: { store, url, price, shipping, taxPct, buyQty, ratio, stock, minUnits, minDollars, caseQty } | null,
+  //        fees: { referral, fulfillment, missing }, inbound, prep, other, mode, fbmShip,
+  //        match: 'confirmed' | 'uncertain' | 'different' | 'none', profit, roi, margin, breakEven,
+  //        plannedUnits, targetProfit, targetRoi, staleDays, now }
+  // Free-text stock ("In stock, 5 available", "OOS", "low") -> In stock / Limited / Out of stock / null.
+  function stockState(v) {
+    const t = String(v == null ? '' : v).toLowerCase();
+    if (!t || t === 'unknown') return null;
+    if (/out of stock|\boos\b|sold out|unavailable|not available|no stock/.test(t)) return 'Out of stock';
+    if (/limited|low|few left|only \d/.test(t)) return 'Limited';
+    if (/in stock|available|\byes\b|^\d+$/.test(t)) return 'In stock';
+    return null;
+  }
+  function dealSheet(x) {
+    const now = x.now || Date.now();
+    const staleDays = x.staleDays > 0 ? x.staleDays : 7;
+    const P = x.parts || null;
+    const flags = [];
+    const add = (code, text, blocking = true) => flags.push({ code, text, blocking });
+    if (!(x.sell && x.sell.value > 0)) add('sell', 'Amazon selling price missing');
+    else if (x.sell.src === 'csv') add('sellcsv', 'Amazon price is the supplier’s suggested price — check it on Amazon');
+    else if (isStale(x.sell.at, staleDays, now)) add('sellstale', `Amazon price is older than ${staleDays} days (or has no date) — recheck it`);
+    if (!x.buy) add('buy', 'Supplier price missing');
+    else if (isStale(x.buy.at, staleDays, now)) add('buystale', `Supplier price is older than ${staleDays} days (or has no date) — recheck it`);
+    if (x.fees && x.fees.missing) add('fee', x.mode === 'FBM' ? 'Shipping to the customer missing' : 'FBA fee missing — enter it from Amazon’s Revenue Calculator');
+    if (x.packsAssumed) add('packs', 'Matched by UPC, but pack counts aren’t checked — compare the Amazon listing with the item');
+    if (x.match === 'different') add('different', 'The item you’re buying looks different from the Amazon listing');
+    else if (x.match !== 'confirmed') add('match', 'Amazon match not confirmed');
+    const stock = P ? stockState(P.stock) : null;
+    if (stock === 'Out of stock') add('stock', `Out of stock${P.store ? ' at ' + P.store : ''}`);
+    else if (!stock || stock === 'Unknown') add('stockunknown', 'Supplier stock unknown — check before ordering', false);
+    else if (stock === 'Limited') add('stocklimited', `Limited stock${P.store ? ' at ' + P.store : ''}`, false);
+    if (!P || !P.store) add('where', 'Where to buy isn’t recorded (the cost was typed in)', false);
+    const complete = x.profit != null && x.sell && x.buy && !(x.fees && x.fees.missing);
+    const tp = x.targetProfit || 0; const tr = x.targetRoi || 0;
+    const meets = complete && x.profit >= tp && x.roi != null && x.roi * 100 >= tr;
+    if (complete && !meets) add('target', x.profit > 0 ? 'Below your profit or ROI target' : 'Not profitable at this price');
+    const units = Math.max(1, Math.floor(x.plannedUnits || 1));
+    let plan = null;
+    if (complete && P && P.price > 0) {
+      plan = orderPlan({ amazonUnits: units, ratio: P.ratio || 1, unitPrice: P.price, shipping: P.shipping || 0, taxPct: P.taxPct || 0, minUnits: P.minUnits || 0, minDollars: P.minDollars || 0, caseQty: P.caseQty || 0, byCase: P.caseQty > 1, netPerUnit: x.profit + x.buy.value });
+    }
+    const totalProfit = complete ? (plan && plan.totalProfit != null ? plan.totalProfit : x.profit * units) : null;
+    const taxPerUnit = P && P.price > 0 ? P.price * (P.taxPct || 0) / 100 * (P.ratio || 1) : null;
+    const shipPerUnit = P && P.price > 0 ? (P.shipping || 0) / Math.max(1, P.buyQty || 1) * (P.ratio || 1) : null;
+    const blocking = flags.filter((f) => f.blocking);
+    const ready = blocking.length === 0;
+    return {
+      flags, ready, meets, complete,
+      status: ready ? 'Ready to buy' : complete && blocking.every((f) => f.code === 'target') ? 'Checks pass — misses target' : 'Not ready',
+      units, plan, totalProfit, taxPerUnit, shipPerUnit,
+    };
+  }
+
+  // ---------- sales and revenue: measured where a source gives them, labelled estimates otherwise ----------
+  // p: an Amazon product (Keepa fields when connected). own: your own sales from the Test Buy Tracker
+  // [{ at, qty, price }]. Never estimates from a title or barcode: no Keepa demand data = unavailable.
+  // Keepa "bought in past month" is Amazon's own rounded figure ("100+"), so it is shown as a minimum.
+  function salesEstimate(p, o = {}) {
+    const now = o.now || Date.now();
+    p = p || {};
+    const at = p.keepaLastUpdate || p.fetchedAt || null;
+    const NA = (why) => ({ value: null, why });
+    const priceAvg = (days) => {
+      const b = p.prices && (p.prices.buyBox || p.prices.newLowest || p.prices.amazon);
+      if (!b) return null;
+      const w = days <= 30 ? b.avg30 : days <= 90 ? b.avg90 : days <= 180 ? b.avg180 : b.avg365 || b.avg180;
+      if (w && w.avg > 0) return { value: w.avg, label: `${w.days || days}-day average price (Keepa)` };
+      return b.value > 0 ? { value: b.value, label: 'current price (Keepa)' } : null;
+    };
+    const monthly = typeof p.monthlySold === 'number' && p.monthlySold > 0 ? p.monthlySold : null;
+    const hist = Array.isArray(p.monthlySoldHistory) ? p.monthlySoldHistory.filter((h) => Array.isArray(h) && h[1] > 0) : [];
+    const drops = p.salesRankDrops || {};
+    const units = {};
+    if (monthly) {
+      units.month = { value: monthly, min: true, kind: 'measured', source: 'Amazon “bought in past month” via Keepa', method: 'Amazon shows a rounded minimum (for example 100+)', at, confidence: 'high' };
+      units.week = { value: Math.round(monthly * 7 / 30), min: true, kind: 'estimate', source: 'Keepa', method: 'Past-month figure × 7 ÷ 30 (assumes even sales through the month)', at, confidence: 'low' };
+    } else if (drops.d30 > 0) {
+      units.month = { value: drops.d30, min: true, kind: 'estimate', source: 'Keepa sales-rank drops', method: 'Each sales-rank drop in the last 30 days counted as at least one sale', at, confidence: 'medium' };
+      units.week = { value: Math.round(drops.d30 * 7 / 30), min: true, kind: 'estimate', source: 'Keepa sales-rank drops', method: '30-day rank drops × 7 ÷ 30', at, confidence: 'low' };
+    }
+    // Year: 12 monthly readings from Keepa's history, else rank drops over 365 days.
+    const yearAgo = now - 365 * 864e5;
+    const months = new Map();
+    for (const [t, v] of hist) if (t >= yearAgo) months.set(new Date(t).toISOString().slice(0, 7), v);
+    if (months.size >= 12) {
+      const total = [...months.values()].slice(-12).reduce((a, b) => a + b, 0);
+      units.year = { value: total, min: true, kind: 'estimate', source: 'Amazon “bought in past month” history via Keepa', method: 'Sum of the last 12 monthly readings', at, confidence: 'medium' };
+    } else if (drops.d365 > 0) {
+      units.year = { value: drops.d365, min: true, kind: 'estimate', source: 'Keepa sales-rank drops', method: 'Each sales-rank drop in the last 365 days counted as at least one sale', at, confidence: 'medium' };
+    }
+    const why = 'No measured sales or sales-rank data for this listing (needs Keepa). DealShelf never estimates sales from a title or barcode.';
+    const out = {};
+    for (const [k, days] of [['week', 7], ['month', 30], ['year', 365]]) {
+      const u = units[k] || NA(why);
+      let rev = NA(u.value == null ? why : 'No Amazon price history to multiply by');
+      if (u.value != null) {
+        const pr = priceAvg(days);
+        if (pr) rev = { value: Math.round(u.value * pr.value * 100) / 100, min: u.min, kind: 'estimate', source: u.source, method: `${u.min ? 'At least ' : ''}${u.value.toLocaleString('en-US')} units × ${pr.label} $${pr.value.toFixed(2)}`, at, confidence: u.confidence === 'high' ? 'medium' : u.confidence };
+      }
+      out[k] = { units: u, revenue: rev };
+    }
+    // Your own sales (Test Buy Tracker): measured from what you entered.
+    const own = {};
+    const sales = (o.own || []).filter((s) => s && s.at && +s.qty > 0);
+    for (const [k, days] of [['week', 7], ['month', 30], ['year', 365]]) {
+      const from = now - days * 864e5;
+      const inP = sales.filter((s) => { const t = Date.parse(s.at); return Number.isFinite(t) && t >= from && t <= now; });
+      own[k] = inP.length ? { units: inP.reduce((a, s) => a + +s.qty, 0), revenue: Math.round(inP.reduce((a, s) => a + +s.qty * (+s.price || 0), 0) * 100) / 100, kind: 'measured', source: 'Your Test Buy Tracker sales' } : null;
+    }
+    return { periods: out, own, hasDemand: Boolean(units.month || units.year) };
+  }
+
+  // ---------- price stability ----------
+  // From Keepa's 90-day low/high/average, or from at least 3 prices you recorded in the last 90 days.
+  function priceStability(p, now = Date.now()) {
+    const b = p && p.prices && (p.prices.buyBox || p.prices.newLowest || p.prices.amazon);
+    const w = b && b.avg90;
+    if (w && w.avg > 0 && w.min != null && w.max != null) return { swing: (w.max - w.min) / w.avg, from: 'Keepa 90-day low/high', points: null };
+    const hist = (p && p.priceHistory || []).filter((h) => h.value > 0 && Date.parse(h.at) >= now - 90 * 864e5);
+    if (hist.length >= 3) {
+      const v = hist.map((h) => h.value); const avg = v.reduce((a, c) => a + c, 0) / v.length;
+      return { swing: (Math.max(...v) - Math.min(...v)) / avg, from: `${hist.length} prices you recorded (90 days)`, points: hist.length };
+    }
+    return null;
+  }
+
+  // ---------- Winning Products ----------
+  // Scores products whose profit DealShelf can verify (Product Finder tier "ranked"), from 0 to 100:
+  //   profit 25 · ROI 20 · demand evidence 20 · competition 10 · price stability 10 · stock 5 · data completeness 10.
+  // Anything not recorded scores 0 for that part and is listed, so missing data never helps a product.
+  //   x: { assess (finderAssess result), profit, roi, demand: { monthly, drops30, rank }, offers, stability, stock, matchStatus }
+  function winnerAssess(x, opts = {}) {
+    const a = x.assess || {};
+    const tp = opts.targetProfit > 0 ? opts.targetProfit : 3;
+    const tr = opts.targetRoi > 0 ? opts.targetRoi : 30;
+    const out = { eligible: a.tier === 'ranked', score: null, parts: {}, reasons: [], flags: [], insufficient: [], status: 'Not enough data' };
+    if (!out.eligible) {
+      out.insufficient = [].concat(a.missing || [], a.review || []);
+      if (!out.insufficient.length) out.insufficient.push('Profit can’t be verified yet');
+      out.status = a.tier === 'notmatch' ? 'Not a match' : 'Not enough data';
+      return out;
+    }
+    const clamp = (v) => Math.max(0, Math.min(1, v));
+    const P = out.parts;
+    P.profit = Math.round(25 * clamp(x.profit / (2 * tp)));
+    P.roi = Math.round(20 * clamp((x.roi * 100) / (2 * tr)));
+    const d = x.demand || {};
+    if (d.monthly > 0) { P.demand = Math.round(20 * clamp(Math.log10(d.monthly) / 3)); out.reasons.push(`${d.monthly.toLocaleString('en-US')}+ bought last month (Amazon, via Keepa)`); }
+    else if (d.drops30 > 0) { P.demand = Math.round(20 * clamp(Math.log10(d.drops30 + 1) / 2.5) * 0.85); out.reasons.push(`${d.drops30} sales-rank drops in 30 days (Keepa) — about that many sales or more`); }
+    else { P.demand = 0; out.flags.push({ code: 'demand', text: 'No demand evidence — sales unknown (needs Keepa)' }); }
+    if (d.rank > 0) out.reasons.push(`Sales rank #${Number(d.rank).toLocaleString('en-US')} (Keepa)`);
+    if (x.offers != null) {
+      const n = x.offers;
+      P.competition = Math.round(10 * (n <= 3 ? 1 : n <= 10 ? 0.6 : n <= 20 ? 0.3 : 0.1));
+      out.reasons.push(`${n} new-offer seller${n === 1 ? '' : 's'} (Keepa)`);
+      if (n > 20) out.flags.push({ code: 'crowded', text: `${n} sellers — crowded listing` });
+    } else { P.competition = 0; out.flags.push({ code: 'competition', text: 'Number of sellers unknown (needs Keepa)' }); }
+    if (x.stability) {
+      const sw = x.stability.swing;
+      P.stability = Math.round(10 * (sw < 0.05 ? 1 : sw < 0.1 ? 0.7 : sw < 0.2 ? 0.4 : 0.1));
+      out.reasons.push(`Price moved ${(sw * 100).toFixed(0)}% low-to-high (${x.stability.from})`);
+      if (sw >= 0.2) out.flags.push({ code: 'swing', text: `Amazon price swings ${(sw * 100).toFixed(0)}% — check the low before buying` });
+    } else { P.stability = 0; out.flags.push({ code: 'stability', text: 'Price stability unknown — record a few prices or connect Keepa' }); }
+    if (x.stock === 'In stock') { P.stock = 5; out.reasons.push('In stock at the supplier'); }
+    else if (x.stock === 'Limited') { P.stock = 2; out.flags.push({ code: 'limited', text: 'Limited supplier stock' }); }
+    else if (x.stock === 'Out of stock') { P.stock = 0; out.flags.push({ code: 'oos', text: 'Out of stock at the supplier', blocking: true }); }
+    else { P.stock = 0; out.flags.push({ code: 'stock', text: 'Supplier stock unknown' }); }
+    const have = [true, true, d.monthly > 0 || d.drops30 > 0, x.offers != null, Boolean(x.stability), x.stock && x.stock !== 'Unknown', !(a.warnings || []).length];
+    P.completeness = Math.round(10 * have.filter(Boolean).length / have.length);
+    for (const w of a.warnings || []) out.flags.push({ code: 'stale', text: w });
+    out.reasons.unshift(...(a.reasons || []).filter((r) => /Profit|Loses|ROI/.test(r)));
+    out.score = Object.values(P).reduce((t, v) => t + v, 0);
+    const blocking = out.flags.some((f) => f.blocking || f.code === 'stale');
+    out.status = !a.meetsTarget ? (x.profit > 0 ? 'Below target' : 'Not profitable')
+      : P.demand === 0 ? 'Profitable — demand unknown'
+      : blocking ? 'Promising — fix flags first' : out.flags.length ? 'Promising — review flags' : 'Recommended';
+    return out;
+  }
+
   // ---------- backup file (move data between the laptop and the phone app) ----------
   // The data stores DealShelf saves (same names as the server's data\*.json files).
   const STORE_NAMES = ['amazon-items', 'supplier-lists', 'offers', 'buy-list', 'match-decisions', 'retail-items', 'test-buys'];
@@ -953,5 +1217,5 @@
     return list.length > 500 ? list.slice(-500) : list;
   }
 
-  return { STORE_NAMES, makeBackup, backupProblem, backupSummary, isBackupBrowserKey, finderAssess, finderGroup, cleanRetailRead, retailCode, cleanAmazonRead, amazonSearches, matchConfidence, MATCH_STATUS, retailStatus, retailIssues, addPriceCheck, walmartQueries, walmartLink, retailerLink, retailerOfUrl, retailerSearch, upcItem, merchantName, shippingCost, safeImage, IMAGE_HOSTS, ageDays, isStale, orderPlan, orderTotals, testBuySummary, canonCode, cleanCode, cleanNum, parseDate, buildSupplierRow, deliveredUnitCost, migrateItem, addPriceHistory, sizeKey, sizesDiffer, variantsDiffer, compareDetails, supplierSide, cleanAsin, parsePack, parseSize, tokens, similarity, brandsCompatible, matchOffers, indexProducts, matchSupplierRow, packRatio, maxBuyCost, amazonPrice, itemFromKeepa, productFromItem, uniqCodes, PRICE_NAMES };
+  return { stockState, gtinCheckOk, upcEtoA, readBarcode, matchVerdict, autoMatch, dealSheet, salesEstimate, priceStability, winnerAssess, STORE_NAMES, makeBackup, backupProblem, backupSummary, isBackupBrowserKey, finderAssess, finderGroup, cleanRetailRead, retailCode, cleanAmazonRead, amazonSearches, matchConfidence, MATCH_STATUS, retailStatus, retailIssues, addPriceCheck, walmartQueries, walmartLink, retailerLink, retailerOfUrl, retailerSearch, upcItem, merchantName, shippingCost, safeImage, IMAGE_HOSTS, ageDays, isStale, orderPlan, orderTotals, testBuySummary, canonCode, cleanCode, cleanNum, parseDate, buildSupplierRow, deliveredUnitCost, migrateItem, addPriceHistory, sizeKey, sizesDiffer, variantsDiffer, compareDetails, supplierSide, cleanAsin, parsePack, parseSize, tokens, similarity, brandsCompatible, matchOffers, indexProducts, matchSupplierRow, packRatio, maxBuyCost, amazonPrice, itemFromKeepa, productFromItem, uniqCodes, PRICE_NAMES };
 });

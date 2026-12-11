@@ -17,6 +17,9 @@
   ];
   // Older deals had three checks: "exact product and pack count" and "stock and delivered cost". Keep what you ticked.
   function migrateChecks(e) {
+    // An entry from an old or hand-edited backup may lack these: fill them instead of failing.
+    e.supplier = e.supplier || { kind: 'manual', store: 'Supplier not recorded' };
+    e.supplierPrice = e.supplierPrice || {};
     e.checks = e.checks || {};
     if (e.checks.pack === undefined) e.checks.pack = Boolean(e.checks.match);
     if (e.checks.stock === undefined) e.checks.stock = Boolean(e.checks.cost);
@@ -88,6 +91,7 @@
 
   // Supplier units needed for one Amazon unit. A cost taken from Deal Check is already per Amazon unit.
   function ratioFor(e, p) {
+    e.supplier = e.supplier || { kind: 'manual', store: 'Supplier not recorded' };
     if (e.supplier.perAmazonUnit) return 1;
     return Core.packRatio(p.packCount || (e.amazon && e.amazon.packCount), e.supplier.packCount);
   }
@@ -433,7 +437,10 @@
     else if (b.dataset.act === 'testbuy') newTest(e);
     else if (b.dataset.act === 'deal') {
       const c = e.calc || {};
-      A.openDealCheck(e.asin, c.buyCost != null ? { buyCost: { value: c.buyCost, src: (e.supplierPrice && e.supplierPrice.src) || 'manual', at: e.supplierPrice && e.supplierPrice.checkedAt, note: e.supplier.store } } : null);
+      const sp = e.supplierPrice || {};
+      A.openDealCheck(e.asin, c.buyCost != null ? { buyCost: { value: c.buyCost, src: sp.src || 'manual', at: sp.checkedAt, note: e.supplier.store,
+        parts: { store: e.supplier.store || null, url: e.supplier.url || null, price: sp.value, shipping: sp.shipping || 0, taxPct: sp.taxPct || 0, buyQty: sp.buyQty || 1, ratio: c.ratio || 1, stock: e.supplier.stock || sp.stock || null, checkedAt: sp.checkedAt || null, priceSrc: sp.src || 'manual', caseQty: e.supplier.caseQty || 0, minUnits: (e.order && e.order.minUnits) || 0, minDollars: (e.order && e.order.minDollars) || 0, ref: e.supplier.store, perAmazonUnit: Boolean(e.supplier.perAmazonUnit) },
+        match: e.supplier.matchConfirmed ? { confirmed: true, by: 'you', store: e.supplier.store, url: e.supplier.url || null, ref: e.supplier.store } : undefined }, plannedUnits: (e.order && e.order.units) || null } : null);
     } else if (b.dataset.act === 'remove') {
       if (!confirm('Remove this deal from the Buy List?')) return;
       Store.buyList.splice(Store.buyList.indexOf(e), 1);

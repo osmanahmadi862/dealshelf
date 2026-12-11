@@ -737,3 +737,80 @@ dialog.order-dlg { width: min(1180px, 97vw); }
 .phone-app .laptop-only { display: none !important; }
 .phone-note { background: var(--teal-soft); border: 1px solid var(--teal-line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
 #dataCard .row { margin-top: 4px; }
+
+/* ---------- Scan result ---------- */
+.vpill { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+.v-confirmed { color: var(--good); background: var(--good-bg); border-color: #9bd3ad; }
+.v-uncertain { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-line); }
+.v-different { color: var(--bad); background: var(--bad-bg); border-color: #f0b4ad; }
+.verdict-line { margin: 4px 0 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.scan-summary { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; margin-bottom: 10px; display: grid; gap: 6px; }
+.scan-summary .ss { display: inline-block; margin-right: 8px; white-space: nowrap; }
+.scan-summary .ss-found { color: var(--good); }
+.scan-summary .ss-off, .scan-summary .ss-phone { color: var(--text-3); }
+.scan-summary .ss-error { color: var(--bad); }
+.ask-asin { background: var(--info-bg); color: var(--info); border-radius: var(--radius-sm); padding: 8px 10px; margin: 8px 0 6px; font-size: 13px; }
+.scan-price { margin: 4px 0 10px; }
+
+/* ---------- Deal analysis ---------- */
+.ready-badge { display: inline-block; font-weight: 700; padding: 3px 10px; border-radius: 999px; font-size: 13px; }
+.ready-yes { background: var(--good-bg); color: var(--good); }
+.ready-no { background: var(--bad-bg); color: var(--bad); }
+.ready-target { background: var(--warn-bg); color: var(--warn-text); }
+.flag-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; font-size: 13px; }
+.flag-list li::before { content: '⚠ '; }
+.flag-list li.block { color: var(--bad); }
+.flag-list li.note { color: var(--warn-text); }
+.flag-list li.note::before { content: 'ℹ '; }
+.ds-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ds-table td.src { font-size: 12px; color: var(--text-2); }
+.ds-table tr.total td { font-weight: 700; border-top: 2px solid var(--border-strong); }
+.ds-table tr.sub td { color: var(--text-2); }
+
+/* ---------- Sales & revenue ---------- */
+.sales-grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sales-grid th, .sales-grid td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.sales-grid .big { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kind-measured { color: var(--good); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.kind-estimate { color: var(--warn-text); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.na { color: var(--text-3); }
+
+/* ---------- Winning Products ---------- */
+.win-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; margin-bottom: 12px; }
+.win-filters label { display: grid; gap: 2px; font-size: 12px; color: var(--text-2); }
+.win-list { display: grid; gap: 10px; }
+.win-card { display: grid; grid-template-columns: 56px 64px 1fr auto; gap: 12px; align-items: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+.win-card.insufficient { grid-template-columns: 64px 1fr auto; opacity: 0.95; }
+.win-rank { font-size: 22px; font-weight: 800; color: var(--text-3); text-align: center; }
+.win-score { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: var(--teal-soft); color: var(--teal-dark); border: 3px solid var(--teal-line); }
+.win-score.mid { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-line); }
+.win-score.low { background: var(--surface-2); color: var(--text-2); border-color: var(--border-strong); }
+.win-body h3 { margin: 0 0 4px; font-size: 15px; }
+.win-metrics { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; margin: 4px 0; }
+.win-metrics b { font-variant-numeric: tabular-nums; }
+.win-reasons, .win-flags { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; }
+.win-flags { color: var(--warn-text); }
+.win-parts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.win-parts span { font-size: 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; color: var(--text-2); }
+.win-actions { display: grid; gap: 6px; justify-items: end; }
+.win-img { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; background: var(--surface-2); }
+.win-empty { padding: 18px; text-align: center; color: var(--text-2); background: var(--surface-2); border-radius: var(--radius); }
+@media (max-width: 640px) {
+  .win-card { grid-template-columns: 48px 1fr; }
+  .win-card .win-img { display: none; }
+  .win-card.insufficient { grid-template-columns: 1fr; }
+  .win-actions { grid-column: 1 / -1; justify-items: stretch; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .win-score { width: 46px; height: 46px; font-size: 15px; }
+  .win-rank { display: none; }
+}
+.warn-inline { color: var(--warn-text); }
+.win-filters label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); padding-bottom: 6px; }
+@media (max-width: 900px) { .win-card { grid-template-columns: 56px 1fr; } .win-card .win-img { display: none; } .win-card .win-rank { display: none; } .win-actions { grid-column: 1 / -1; grid-auto-flow: column; justify-content: end; } }
+.moved-bar { background: var(--info-bg); color: var(--navy); border-bottom: 1px solid #b8c9f5; padding: 10px 16px; font-size: 14px; line-height: 1.7; text-align: center; }
+.moved-bar a { color: var(--info); }
+@media (max-width: 640px) { .tab-long { display: none; } }
+.scan-price { display: flex; flex-wrap: wrap; gap: 6px; }
+.scan-price input[data-in="store"] { flex: 1 1 150px; width: auto !important; min-width: 0; }
+.scan-price input[data-in="price"] { flex: 0 1 100px; width: auto !important; min-width: 80px; }
+.compare .row.tight.scan-price select, .scan-price select { flex: 0 0 auto; min-width: 110px; }
+.compare .row.tight.scan-price input[data-in="store"] { flex: 1 1 150px; }

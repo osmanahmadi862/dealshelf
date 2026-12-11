@@ -25,6 +25,7 @@
         <button role="tab" data-tab="single" class="active">Deal Check</button>
         <button role="tab" data-tab="finder">Product Finder</button>
         <button role="tab" data-tab="buy">Buy List <span id="buyCount" class="count"></span></button>
+        <button role="tab" data-tab="winners" aria-label="Winning Products">Winning<span class="tab-long"> Products</span></button>
         <button role="tab" data-tab="settings" class="settings-btn">Settings</button>
       </nav>
       <div class="top-right">
@@ -86,6 +87,16 @@
         <div class="card result-card" id="resultCard">
           <h3>Result</h3>
           <div id="results"><p class="muted">Enter a selling price and product cost to see profit.</p></div>
+        </div>
+
+        <div class="card" id="dealSheetCard" hidden>
+          <div class="card-head"><h3>Deal analysis</h3><span id="dealReady"></span></div>
+          <div id="dealSheet"></div>
+        </div>
+
+        <div class="card" id="salesCard" hidden>
+          <div class="card-head"><h3>Sales &amp; revenue on Amazon</h3></div>
+          <div id="salesBody"></div>
         </div>
 
         <div class="card calc">
@@ -431,6 +442,51 @@
   </main>
 
   <!-- ================= SETTINGS ================= -->
+  <main id="tab-winners" class="tab-panel" hidden>
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>Winning Products</h2>
+          <p class="muted small">Your products ranked by verified profit, ROI, demand, competition, price stability, stock and how complete the data is. Only products with a confirmed Amazon match and every number recorded get a score.</p>
+        </div>
+        <button type="button" id="winRefresh" class="ghost">Recalculate</button>
+      </div>
+      <div id="winSources" class="small"></div>
+      <div class="win-filters" id="winFilters">
+        <label>Search<input id="wq" type="search" placeholder="Title, brand, ASIN, UPC"></label>
+        <label>Show<select id="wshow">
+          <option value="ranked">All scored products</option>
+          <option value="recommended">Recommended only</option>
+          <option value="all">Also products without enough data</option>
+        </select></label>
+        <label>Min score<input id="wscore" type="number" min="0" max="100" step="5" style="width:80px"></label>
+        <label>Min profit $<input id="wprofit" type="number" min="0" step="0.5" style="width:90px"></label>
+        <label>Min ROI %<input id="wroi" type="number" min="0" step="5" style="width:80px"></label>
+        <label>Category<select id="wcat"><option value="">All</option></select></label>
+        <label>Store / supplier<select id="wsrc"><option value="">All</option></select></label>
+        <label>Sort by<select id="wsort">
+          <option value="score">Score</option><option value="profit">Profit per unit</option><option value="roi">ROI</option><option value="demand">Demand</option><option value="total">Profit × monthly sales</option>
+        </select></label>
+        <label class="check"><input type="checkbox" id="wdemand"> Only with demand evidence</label>
+        <label class="check"><input type="checkbox" id="wnoflags"> Hide products with review flags</label>
+      </div>
+      <div id="winSummary" class="small"></div>
+    </section>
+    <div id="winList" class="win-list"></div>
+    <section class="card" id="winHow">
+      <details>
+        <summary><b>How the score works</b></summary>
+        <ul class="small">
+          <li><b>Profit</b> up to 25 points (full at twice your profit target) · <b>ROI</b> up to 20 (full at twice your ROI target).</li>
+          <li><b>Demand</b> up to 20: Amazon’s “bought in past month” figure, or sales-rank drops, from Keepa. Without that data demand scores 0 and the product can’t be “Recommended”.</li>
+          <li><b>Competition</b> up to 10: fewer new-offer sellers score higher (Keepa). <b>Price stability</b> up to 10: Keepa’s 90-day low/high, or at least 3 Amazon prices you recorded.</li>
+          <li><b>Stock</b> up to 5: from the supplier list, the retailer page, or what you entered. <b>Data completeness</b> up to 10.</li>
+          <li>Anything not recorded scores 0 and is listed under the product, so missing data never helps a product rank higher. DealShelf never guesses sales from a title or barcode.</li>
+        </ul>
+      </details>
+    </section>
+  </main>
+
   <main id="tab-settings" class="tab-panel" hidden>
     <div class="page-head">
       <div><h1>Settings</h1><p>Targets, default costs and data sources. Saved on this computer and applied everywhere.</p></div>
@@ -676,6 +732,8 @@
   <script src="./sourcing.js"></script>
   <script src="./verify.js"></script>
   <script src="./buylist.js"></script>
+  <script src="./winners.js"></script>
+  <script src="./barcode-decode.js"></script>
   <script src="./barcode.js"></script>
   <script src="./backup.js"></script>
 </body>

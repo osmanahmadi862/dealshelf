@@ -2,7 +2,9 @@
 // Verification panel, and the Review Queue. Saved in data/retail-items.json on this computer.
 // Rules: a retailer product never borrows the ASIN of the product you were looking at before; an ASIN you
 // type, a search link, a saved UPC or a Keepa result is only a *possible* match ("Needs review") until you
-// click "Confirm this match" yourself. Profit is shown only for confirmed matches with every number present.
+// click "Confirm this match" yourself. One exception, for barcode scans: when exactly one Amazon listing
+// carries the scanned UPC in Amazon's own data (Keepa or the Amazon page) and nothing conflicts, it is
+// matched automatically (labelled as such, with Undo); pack counts stay unconfirmed until you check them. Profit is shown only for confirmed matches with every number present.
 (function () {
   'use strict';
   const A = window.APD;
@@ -19,6 +21,9 @@
   const unavail = (why) => `<span class="unavail" title="${esc(why || 'No source has this value')}">Unavailable</span>`;
   const unavailShow = (why) => `<span class="unavail">Unavailable</span> <span class="sub muted">${esc(why)}</span>`;
   const RC_URL = 'https://sellercentral.amazon.com/revcal';
+  const PHONE = Boolean(window.DEALSHELF_PHONE);
+  // The store's name for messages; a scanned item has none until you type it.
+  const sn = (it) => it.store || (it.origin === 'scan' ? 'store' : 'retailer');
 
   // ---------- which retailer product is open in the Verification panel ----------
   function activeItem() {
@@ -114,7 +119,8 @@
     }
     const code = Core.retailCode(it);
     Object.assign(f, {
-      asin: m.asin, upcs: code ? [code] : [], title: (p && p.title) || it.title, retailerTitle: it.title, store: it.store, url: it.url,
+      asin: m.asin, upcs: code ? [code] : [], title: (p && p.title) || it.title, retailerTitle: it.title, store: it.store || (it.origin === 'scan' ? 'Scanned item (store not set)' : null), url: it.url,
+      matchBy: m.by || 'you', packsAssumed: Boolean(m.packsAssumed),
       brand: it.brand, size: it.size, variant: [it.color, it.variant].filter(Boolean).join(', ') || null, packCount: m.retailPack,
       price: it.price, shipping: it.shipping || 0, shippingEntered: it.shipping != null, stock: it.availability || 'Unknown', qty: it.qty,
       image: it.image, checkedAt: it.checkedAt || it.readAt, priceSrc: priceSrcOf(it), matchConfirmedAt: m.at,
@@ -191,35 +197,40 @@
   function dl(rows) {
     return `<dl class="kv vk">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
   }
-  const fieldTag = (it, f) => (it.fieldSrc && it.fieldSrc[f] === 'you' ? ' ' + badge('manual') : it.fieldSrc && it.fieldSrc[f] === 'page' ? ' ' + badge('page') : '');
+  const fieldTag = (it, f) => { const s = it.fieldSrc && it.fieldSrc[f]; return s ? ' ' + badge(s === 'you' ? 'manual' : s) : ''; };
   const val = (it, f, why) => (it[f] != null && it[f] !== '' ? esc(it[f]) + fieldTag(it, f) : unavail(why || `The ${it.store || 'retailer'} page didn’t show it`));
 
   function retailCard(it) {
     const code = Core.retailCode(it);
     const priceTxt = it.price != null
       ? `<b>${money(it.price)}</b>${it.salePrice && it.originalPrice ? ` <span class="muted">sale · was ${money(it.originalPrice)}</span>` : ''} ${badge(priceSrcOf(it) === 'page' ? 'page' : 'manual')} <span class="sub">${esc(fmtTime(it.checkedAt || it.readAt))}</span>`
-      : unavailShow('The page showed no price — enter it with Edit details…');
+      : unavailShow(it.origin === 'scan' ? 'Not entered — type the store price above' : 'The page showed no price — enter it with Edit details…');
     const codeTxt = code ? `${esc(code)} <span class="muted small">${it.upc ? 'UPC' : it.ean ? 'EAN' : 'GTIN'}</span>${fieldTag(it, it.upc ? 'upc' : it.ean ? 'ean' : 'gtin')}`
       : `<span class="unavail">UPC unavailable</span> <span class="row tight"><input data-in="upc" placeholder="Enter UPC" inputmode="numeric" maxlength="14"><button type="button" data-fix="upc" data-id="${it.id}">Save UPC</button></span>`;
     const searchQ = code || it.title || '';
     const hist = (it.history || []).slice(-6).reverse();
-    return `<h4>${esc(it.store || 'Retailer')} product</h4>
+    const scanForm = it.origin === 'scan' ? `<form class="row tight wrap scan-price" data-v="storeprice" data-id="${it.id}">
+        <input data-in="store" list="storeList" placeholder="Store (e.g. Walmart)" value="${esc(it.store || '')}" style="width:150px">
+        <input data-in="price" type="number" min="0" step="0.01" placeholder="Price $" value="${it.price != null ? esc(it.price) : ''}" style="width:100px">
+        <select data-in="stock" aria-label="Stock"><option value="">Stock?</option>${['In stock', 'Limited', 'Out of stock'].map((o) => `<option${it.availability === o ? ' selected' : ''}>${o}</option>`).join('')}</select>
+        <button type="submit" class="primary">Save store price</button></form>` : '';
+    return `<h4>${it.origin === 'scan' ? `Scanned item${it.store ? ' at ' + esc(it.store) : ''}` : esc(it.store || 'Retailer') + ' product'}</h4>${scanForm}
       <div class="vprod">${it.image ? `<img src="${esc(it.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="noimg">No picture</div>'}
-        <div><div class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>` : esc(it.title || 'Untitled product')}</div>
+        <div><div class="title">${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.title || it.url)}</a>` : esc(it.title || (it.origin === 'scan' ? 'Product name not known yet' : 'Untitled product'))}</div>${it.origin === 'scan' && !it.title ? '<div class="small muted">No connected source has details for this barcode. Each Amazon listing below shows its own details.</div>' : ''}
         ${it.readError ? `<div class="warn">The extension couldn’t read this page (${esc(it.readError)}). Fill in what you see.</div>` : ''}</div></div>
       ${dl([
         ['Price', priceTxt],
         ['Shipping', it.shipping != null ? money(it.shipping) + ' ' + badge('manual') : `<span class="muted">Not entered (counted as $0)</span>`],
-        ['Stock', it.availability ? esc(it.availability) + fieldTag(it, 'availability') : unavailShow('The page didn’t show stock')],
-        ['Qty available', it.qty != null ? esc(it.qty) : unavailShow('The page didn’t show a quantity')],
+        ['Stock', it.availability ? esc(it.availability) + fieldTag(it, 'availability') : unavailShow(it.origin === 'scan' ? 'Not recorded' : 'The page didn’t show stock')],
+        ['Qty available', it.qty != null ? esc(it.qty) : unavailShow(it.origin === 'scan' ? 'Not recorded' : 'The page didn’t show a quantity')],
         ['UPC / EAN / GTIN', codeTxt],
         ['Item # / SKU', [it.itemId ? esc(it.itemId) : '', it.sku ? esc(it.sku) : ''].filter(Boolean).join(' · ') || unavail()],
         ['Brand', val(it, 'brand')], ['Model', val(it, 'model')], ['Size', val(it, 'size')], ['Color', val(it, 'color')],
         ['Variant', val(it, 'variant')], ['Pack count', val(it, 'packCount', 'Not shown — enter how many items the listing contains')],
-        ['Checked', it.readAt ? esc(fmtTime(it.readAt)) : '—'],
+        [it.origin === 'scan' ? 'Scanned' : 'Checked', it.origin === 'scan' && it.scan ? esc(fmtTime(it.scan.at)) : it.readAt ? esc(fmtTime(it.readAt)) : '—'],
       ])}
       <div class="row wrap">
-        ${it.url ? `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open at ${esc(it.store || 'retailer')} ↗</a>` : ''}
+        ${it.url ? `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Open at ${esc(sn(it))} ↗</a>` : ''}
         <a class="btn" href="${esc(Core.retailerSearch('Walmart', searchQ))}" target="_blank" rel="noopener noreferrer">Search Walmart ↗</a>
         <a class="btn" href="${esc(Core.retailerSearch('Target', searchQ))}" target="_blank" rel="noopener noreferrer">Search Target ↗</a>
         <button type="button" data-v="edit">${V.edit ? 'Close edit' : 'Edit details…'}</button>
@@ -274,13 +285,15 @@
     const conf = Core.matchConfidence(it, evidence(p, c.asin));
     const ap = amazonPriceLine(p);
     const link = `https://www.amazon.com/dp/${c.asin}`;
-    const srcTxt = { 'amazon-page': 'sent from the Amazon page you opened', you: 'ASIN or link you entered', keepa: 'Keepa UPC lookup', 'saved-upc': 'a saved Amazon product with this UPC' }[c.src] || c.src;
+    const srcTxt = { 'amazon-page': 'sent from the Amazon page you opened', you: 'ASIN or link you entered', keepa: 'Keepa UPC lookup', 'saved-upc': 'a saved Amazon product with this UPC', upcitemdb: 'UPCitemdb (the ASIN it lists for this UPC)', 'supplier-list': 'your supplier list (row with this UPC)' }[c.src] || c.src;
+    const vd = verdictOf(it, c, conf);
     const f = (k, label, why) => [label, p && p[k] != null && p[k] !== '' ? esc(p[k]) + (p.fieldSrc && p.fieldSrc[k] ? ' ' + badge(p.fieldSrc[k] === 'title' ? 'est' : p.fieldSrc[k]) : '') : unavail(why || 'Not on the details DealShelf has — send the Amazon page with the extension, or type it in Edit Amazon details')];
     const lastPage = Store.items[c.asin] && Store.items[c.asin].amazonPage;
     return `<div class="cand ${opts.sel ? 'sel' : ''} ${c.rejectedAt ? 'rejected' : ''}" data-asin="${esc(c.asin)}">
       <div class="vprod">${p && p.image ? `<img src="${esc(p.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="noimg">No picture</div>'}
         <div><div class="title"><a href="${link}" target="_blank" rel="noopener noreferrer">${p && p.title ? esc(p.title) : 'Amazon title unavailable'}</a></div>
         <div class="small muted">ASIN <b>${esc(c.asin)}</b> · found by ${esc(srcTxt)} ${esc(fmtTime(c.addedAt))}</div>
+        <div class="verdict-line"><span class="vpill v-${vd.verdict}">${esc(vd.label)}</span> <span class="small">${vd.why.map(esc).join(' · ')}</span></div>
         <div class="conf conf-${conf.level.toLowerCase()}">Match confidence: <b>${esc(conf.level)}</b> <span class="muted">(${esc(conf.basis)})</span>
           ${conf.agree.length ? `<span class="agree">✓ ${conf.agree.map(esc).join(' · ')}</span>` : ''}
           ${conf.conflicts.length ? `<span class="conflict">✗ ${conf.conflicts.map(esc).join(' · ')}</span>` : ''}
@@ -312,7 +325,7 @@
       <p class="small">Open both listings and compare the brand, product, size, color/variant and how many items each contains. Only confirm when they’re the same product.</p>
       <div class="row wrap">
         <label class="small">Items in the Amazon listing <input data-in="apack" type="number" min="1" step="1" value="${esc(ap)}" style="width:70px"></label>
-        <label class="small">Items in the ${esc(it.store || 'retailer')} listing <input data-in="rpack" type="number" min="1" step="1" value="${esc(rp)}" style="width:70px"></label>
+        <label class="small">Items in the ${esc(it.origin === 'scan' ? 'scanned item' : sn(it) + ' listing')} <input data-in="rpack" type="number" min="1" step="1" value="${esc(rp)}" style="width:70px"></label>
       </div>
       <label class="check warn" hidden><input type="checkbox" data-in="packack"> <span></span></label>
       ${conf.conflicts.length ? `<label class="check warn"><input type="checkbox" data-in="ack"> These differ: ${conf.conflicts.map(esc).join('; ')}. I checked and it is still the same product (pack sizes are converted).</label>` : ''}
@@ -354,31 +367,37 @@
     let right = '';
     if (st === 'confirmed') {
       const c = (it.candidates || []).find((x) => x.asin === it.match.asin) || { asin: it.match.asin, src: 'you', addedAt: it.match.at };
-      right = `<div class="confirmed-line">${badge('confirmed')} You confirmed ${esc(fmtTime(it.match.at))}: Amazon ${esc(it.match.amazonPack)}-item listing = ${esc(it.match.amazonPack / it.match.retailPack)} × the ${esc(it.store)} ${esc(it.match.retailPack)}-item listing.</div>
+      right = `${scanSummary(it)}<div class="confirmed-line">${badge('confirmed')} ${it.match.by === 'upc'
+        ? `Matched automatically ${esc(fmtTime(it.match.at))}: this is the only Amazon listing whose own data carries UPC ${esc(Core.retailCode(it))}, and nothing conflicts.${it.match.packsAssumed ? ' <b>Pack counts not checked yet</b> — compare them before buying.' : ''}`
+        : `You confirmed ${esc(fmtTime(it.match.at))}: Amazon ${esc(it.match.amazonPack)}-item listing = ${esc(it.match.amazonPack / it.match.retailPack)} × the ${esc(sn(it))} ${esc(it.match.retailPack)}-item listing.`}</div>
         ${candidateCard(it, c, { sel: true })}
         ${dealSummary(it)}
         <div class="row wrap">
           <button type="button" class="primary" data-v="dealcheck">Calculate in Deal Check</button>
           <button type="button" data-v="wtb">Compare offers (Where to Buy)</button>
           <button type="button" data-v="buy" ${(retailDeal(it) || {}).ok ? '' : 'disabled title="Needs every number first (see above)"'}>Add to Buy List</button>
-          <button type="button" class="ghost" data-v="unconfirm">Undo confirmation</button>
+          ${it.match.packsAssumed ? '<button type="button" data-v="checkpacks">Check pack counts</button>' : ''}
+          <button type="button" class="ghost" data-v="unconfirm">${it.match.by === 'upc' ? 'Not this listing' : 'Undo confirmation'}</button>
         </div>`;
     } else {
       const keepaBtn = A.canKeepa() && code ? `<button type="button" data-v="keepa" ${V.keepaBusy ? 'disabled' : ''}>${V.keepaBusy ? 'Asking Keepa…' : 'Look up this UPC with Keepa (uses tokens)'}</button>` : '';
-      right = `<h4>Amazon</h4>
+      const allDiff = live.length > 0 && live.every((c) => verdictOf(it, c).verdict === 'different');
+      const askAsin = it.origin !== 'scan' || !live.length || allDiff;
+      right = `${scanSummary(it)}<h4>Amazon</h4>
         <ol class="search-order">${searches.map((x, i) => `<li>${x.url ? `<a class="btn" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.label)} ↗</a> <span class="muted small">${esc(x.q)}</span>` : `<button type="button" disabled>${esc(x.label)}</button> <span class="muted small">${esc(x.why)}</span>`}${i === 0 && keepaBtn ? ' ' + keepaBtn : ''}</li>`).join('')}</ol>
         <p class="hint">A search only opens Amazon’s results; it doesn’t prove the item exists on Amazon. Open the result that looks right, then right-click its page → <b>Send Amazon product to DealShelf</b>, or paste its link here:</p>
         ${V.keepaMsg ? `<p class="hint">${V.keepaMsg}</p>` : ''}
-        <form class="row tight" data-v="addform"><input data-in="asin" placeholder="ASIN or Amazon product link" spellcheck="false"><button type="submit">Choose Amazon result</button></form>
+        ${askAsin ? `${it.origin === 'scan' ? `<div class="ask-asin"><b>Enter the ASIN.</b> ${esc(asinReason(it, live, allDiff))}</div>` : ''}<form class="row tight" data-v="addform"><input data-in="asin" placeholder="ASIN or Amazon product link" spellcheck="false"><button type="submit">Choose Amazon result</button></form>`
+          : `<details class="small"><summary>None of these is right? Enter the ASIN yourself</summary><form class="row tight" data-v="addform"><input data-in="asin" placeholder="ASIN or Amazon product link" spellcheck="false"><button type="submit">Choose Amazon result</button></form></details>`}
         ${live.length ? `<p class="small"><b>${live.length} possible Amazon match${live.length === 1 ? '' : 'es'}</b>${live.length > 1 ? ' — choose the one that is the same product' : ''}:</p>` : `<div class="no-match"><b>No confirmed Amazon match.</b> ${st === 'notfound' ? `You marked this <b>Not found on Amazon</b> ${esc(fmtTime(it.match.at))}. <button type="button" class="link" data-v="unnotfound">Search again</button>` : 'Search Amazon above. If nothing on Amazon is the same product:'} ${st !== 'notfound' ? '<button type="button" data-v="notfound">Not found on Amazon</button>' : ''}</div>`}
         ${live.map((c) => candidateCard(it, c, { sel: c.asin === V.sel, actions: c.asin === V.sel ? '' : `<button type="button" data-v="choose" data-asin="${esc(c.asin)}">Choose this result</button> <button type="button" data-v="reject" data-asin="${esc(c.asin)}">Mark not a match</button>` }) + (c.asin === V.sel ? confirmBox(it, c) : '')).join('')}
         ${rejected.length ? `<details><summary class="small">Not a match (${rejected.length})</summary>${rejected.map((c) => `<div class="small">${esc(c.asin)} — ${esc((A.productFor(c.asin) || {}).title || 'title unavailable')} · marked ${esc(fmtTime(c.rejectedAt))} <button type="button" class="link" data-v="unreject" data-asin="${esc(c.asin)}">Undo</button></div>`).join('')}</details>` : ''}`;
     }
-    sec.innerHTML = `<div class="card-head"><h2>Amazon Verification</h2><span>${badge(st)} <span class="muted small">${esc(statusText(it, st))}</span></span><span class="grow"></span><button type="button" class="ghost" data-v="close">Close</button></div>
+    sec.innerHTML = `<div class="card-head"><h2>${it.origin === 'scan' ? 'Scan result' : 'Amazon Verification'}</h2><span>${badge(st)} <span class="muted small">${esc(statusText(it, st))}</span></span><span class="grow"></span><button type="button" class="ghost" data-v="close">Close</button></div>
       <div class="compare verify-grid"><section class="side">${retailCard(it)}</section><section class="side">${right}</section></div>`;
   }
   function statusText(it, st) {
-    if (st === 'confirmed') return `Confirmed by you: Amazon ${it.match.asin}`;
+    if (st === 'confirmed') return it.match.by === 'upc' ? `Matched by UPC: Amazon ${it.match.asin}` : `Confirmed by you: Amazon ${it.match.asin}`;
     if (st === 'notfound') return 'No Amazon listing found';
     if (st === 'notmatch') return 'Every Amazon result was marked not a match';
     const n = (it.candidates || []).filter((c) => !c.rejectedAt).length;
@@ -403,7 +422,7 @@
     }
     if (ap % rp !== 0) A.showBanner(`Note: an Amazon ${ap}-item listing can’t be made from whole ${rp}-item listings — the cost uses ${round2(ap / rp)} listings per Amazon unit.`);
     const at = nowIso();
-    it.match = { status: 'confirmed', asin, at, amazonPack: ap, retailPack: rp };
+    it.match = { status: 'confirmed', asin, at, amazonPack: ap, retailPack: rp, by: 'you' };
     if (!it.packCount || it.fieldSrc.packCount !== 'you') { it.packCount = rp; it.fieldSrc.packCount = 'you'; }
     addCandidate(it, asin, 'you').rejectedAt = null;
     const item = A.ensureItem(asin);
@@ -582,6 +601,169 @@
     A.showBanner(`${msg} ${where}`);
   }
 
+  // ---------- barcode scans: scanned item -> product review ----------
+  // Confirmed / Uncertain / Different for one Amazon listing.
+  function verdictOf(it, c, conf) {
+    conf = conf || Core.matchConfidence(it, evidence(A.productFor(c.asin), c.asin));
+    const st = Core.retailStatus(it);
+    const confirmed = st === 'confirmed' && it.match.asin === c.asin ? (it.match.by === 'upc' ? 'upc' : 'you') : null;
+    return Core.matchVerdict(conf, { confirmed, rejected: Boolean(c.rejectedAt) });
+  }
+  // Why DealShelf needs you to type the ASIN for a scanned item.
+  function asinReason(it, live, allDiff) {
+    const sc = it.scan || {};
+    if (allDiff) return 'Every Amazon listing found differs from the scanned item (see the red details), so none can be used.';
+    const off = [];
+    if (sc.keepa === 'off') off.push('Keepa isn’t connected');
+    if (sc.keepa === 'phone') off.push('Keepa needs the computer version');
+    if (sc.upcitemdb === 'off') off.push('the free UPCitemdb lookup is off (Settings)');
+    if (sc.upcitemdb === 'phone') off.push('UPCitemdb needs the computer version');
+    const found = [];
+    if (sc.keepa === 'none') found.push('Keepa has no Amazon listing with this UPC');
+    if (sc.upcitemdb === 'none') found.push('UPCitemdb doesn’t know this UPC');
+    if (sc.upcitemdb === 'noasin') found.push('UPCitemdb knows the product but lists no Amazon ASIN');
+    const parts = [];
+    if (found.length) parts.push(found.join(', ') + '.');
+    parts.push('None of your saved products or supplier lists has this UPC.');
+    if (off.length) parts.push('Automatic lookup isn’t available: ' + off.join(', ') + '.');
+    return parts.join(' ') + ' Search Amazon above, open the right listing and paste its link or ASIN here.';
+  }
+  function scanSummary(it) {
+    if (it.origin !== 'scan' || !it.scan) return '';
+    const sc = it.scan;
+    const T = { found: (n) => `found ${n}`, none: () => 'nothing found', off: () => 'not connected', phone: () => 'not on the phone app', error: () => 'failed', noasin: () => 'product found, no ASIN', skip: () => 'not needed' };
+    const line = (name, k, n) => `<span class="ss ss-${k}">${esc(name)}: ${esc((T[k] || (() => k))(n))}</span>`;
+    const live = (it.candidates || []).filter((c) => !c.rejectedAt);
+    const counts = { confirmed: 0, uncertain: 0, different: 0 };
+    for (const c of live) counts[verdictOf(it, c).verdict]++;
+    return `<div class="scan-summary"><div class="small"><b>${esc(sc.type || 'Barcode')} ${esc(Core.retailCode(it) || '')}</b> scanned ${esc(fmtTime(sc.at))} · checked:
+      ${line('Your products', sc.saved > 0 ? 'found' : 'none', sc.saved)} ${line('Supplier lists', sc.lists > 0 ? 'found' : 'none', sc.lists)}
+      ${line('Keepa', sc.keepa, sc.keepaN)} ${line('UPCitemdb', sc.upcitemdb)}</div>
+      ${live.length ? `<div class="small">Amazon listings: <span class="vpill v-confirmed">${counts.confirmed} confirmed</span> <span class="vpill v-uncertain">${counts.uncertain} uncertain</span> <span class="vpill v-different">${counts.different} different</span></div>` : ''}
+      ${sc.errors && sc.errors.length ? `<div class="small neg">${sc.errors.map(esc).join(' · ')}</div>` : ''}</div>`;
+  }
+  // Copy details from a source onto the scanned item, never over what you typed or what a page showed.
+  function fillScanned(it, d, src) {
+    for (const f of ['title', 'brand', 'model', 'size', 'color', 'packCount', 'image']) {
+      const v = d[f];
+      if (v == null || v === '') continue;
+      const cur = it.fieldSrc[f];
+      if (cur === 'you' || cur === 'page') continue;
+      if (it[f] == null || it[f] === '' || cur === src) { it[f] = v; it.fieldSrc[f] = src; }
+    }
+  }
+  function scanItemFor(b) {
+    Store.retail = Store.retail || [];
+    const keys = [b.code].concat(b.alts).map(Core.canonCode).filter(Boolean);
+    let it = Store.retail.filter((x) => keys.includes(Core.canonCode(Core.retailCode(x))))
+      .sort((a, c) => String(c.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
+    if (!it) {
+      it = { id: newId('R'), createdAt: nowIso(), origin: 'scan', store: null, fieldSrc: {}, candidates: [], match: {}, history: [], shipping: null, readAt: nowIso() };
+      Store.retail.push(it);
+    }
+    it.fieldSrc = it.fieldSrc || {};
+    if (!Core.retailCode(it)) {
+      const c = b.code;
+      it.upc = c.length === 12 ? c : null; it.ean = c.length === 13 ? c : null; it.gtin = [8, 14].includes(c.length) ? c : null;
+      it.fieldSrc[it.upc ? 'upc' : it.ean ? 'ean' : 'gtin'] = 'scan';
+    }
+    return it;
+  }
+  // Is the UPC on this Amazon product Amazon's own data (Keepa or the Amazon page), not something you saved?
+  function upcFromAmazon(asin) {
+    const i = Store.items[asin];
+    if (!i) return false;
+    const src = i.fieldSrc && i.fieldSrc.upcs;
+    if (src === 'confirmed' || src === 'manual') return false;
+    return Boolean(i.keepa) || src === 'amazon-page';
+  }
+
+  // A scanned or typed UPC/EAN: find the product details and the possible Amazon listings, match
+  // automatically when the evidence is strong, then open the scan result.
+  async function scanCode(raw, o = {}) {
+    await A.storeReady;
+    const b = Core.readBarcode(raw, o.format);
+    if (!b.code || !b.valid) { A.showBanner(esc(b.error || 'That isn’t a barcode number.'), 'error'); return null; }
+    const it = scanItemFor(b);
+    const keys = [b.code].concat(b.alts).map(Core.canonCode);
+    const sc = { at: nowIso(), code: b.code, type: b.type, source: o.source || 'typed', saved: 0, lists: 0, keepa: 'off', keepaN: 0, upcitemdb: 'off', errors: [] };
+    A.showBanner(`Looking up ${esc(b.type)} ${esc(b.code)}…`);
+    // 1. Your saved Amazon products with this UPC.
+    for (const item of Object.values(Store.items)) {
+      if ((item.upcs || []).some((u) => keys.includes(Core.canonCode(u)))) { addCandidate(it, item.asin, 'saved-upc'); sc.saved++; }
+    }
+    // 2. Your supplier lists: product details and the ASIN in the row, if any.
+    for (const l of Store.lists || []) {
+      for (const r of l.rows || []) {
+        if (!r.upc || !keys.includes(Core.canonCode(r.upc))) continue;
+        sc.lists++;
+        fillScanned(it, { title: r.title, brand: r.brand, size: r.size, packCount: r.packSrc === 'csv' ? r.packCount : null }, 'csv');
+        if (r.asin) addCandidate(it, r.asin, 'supplier-list');
+      }
+    }
+    // 3. Keepa (computer version with a key): every Amazon listing with this UPC.
+    if (PHONE) sc.keepa = 'phone';
+    else if (A.canKeepa()) {
+      try {
+        const res = await A.fetchProducts({ codes: b.code });
+        const found = (res.products || []).filter((p) => p.found && p.asin);
+        for (const p of found) { A.productCache.set(p.asin, p); Store.upsertFromKeepa(p); addCandidate(it, p.asin, 'keepa'); }
+        sc.keepa = found.length ? 'found' : 'none'; sc.keepaN = found.length;
+      } catch (e) { sc.keepa = 'error'; sc.errors.push('Keepa: ' + e.message); }
+    }
+    // 4. Free UPCitemdb lookup (computer version, when turned on): picture, title, brand, size, color, and an ASIN if it lists one.
+    const conn = A.connections ? A.connections() : {};
+    if (PHONE) sc.upcitemdb = 'phone';
+    else if (conn.upcitemdb && conn.upcitemdb.enabled) {
+      try {
+        const res = await A.api('/api/upc/lookup?upc=' + encodeURIComponent(b.code));
+        if (res.limits && A.setConnLimits) A.setConnLimits(res.limits);
+        const u = res.items && res.items.length ? Core.upcItem(res.items[0]) : null;
+        if (u) {
+          fillScanned(it, { title: u.title, brand: u.brand, model: u.model, size: u.size, color: u.color, packCount: u.packCount, image: u.images[0] || null }, 'upcitemdb');
+          if (u.asin) addCandidate(it, u.asin, 'upcitemdb');
+          sc.upcitemdb = u.asin ? 'found' : 'noasin';
+        } else sc.upcitemdb = 'none';
+      } catch (e) { sc.upcitemdb = 'error'; sc.errors.push('UPCitemdb: ' + e.message); }
+    }
+    // Details for a candidate that came from UPCitemdb or a supplier list (Keepa, when connected).
+    if (!PHONE && A.canKeepa()) {
+      const need = (it.candidates || []).filter((c) => !c.rejectedAt && !A.productCache.get(c.asin) && !(Store.items[c.asin] && Store.items[c.asin].keepa)).map((c) => c.asin).slice(0, 20);
+      if (need.length) {
+        try { const res = await A.fetchProducts({ asins: need.join(',') }); for (const p of (res.products || []).filter((x) => x.found)) { A.productCache.set(p.asin, p); Store.upsertFromKeepa(p); } }
+        catch (e) { sc.errors.push('Keepa details: ' + e.message); }
+      }
+    }
+    // 5. Automatic match: only one listing carries this UPC in Amazon's own data, and nothing conflicts.
+    if (Core.retailStatus(it) !== 'confirmed') {
+      const live = (it.candidates || []).filter((c) => !c.rejectedAt);
+      const am = Core.autoMatch(it, live.map((c) => ({ asin: c.asin, product: A.productFor(c.asin), upcFromAmazon: upcFromAmazon(c.asin) })));
+      sc.auto = am.reason;
+      if (am.asin) {
+        const p = A.productFor(am.asin);
+        const ap = p && p.packCount && p.fieldSrc && p.fieldSrc.packCount !== 'title' ? p.packCount : null;
+        const rp = it.packCount || null;
+        it.match = { status: 'confirmed', asin: am.asin, at: nowIso(), by: 'upc', amazonPack: ap || rp || 1, retailPack: rp || ap || 1, packsAssumed: !(ap && rp) };
+      }
+    }
+    it.scan = sc;
+    it.updatedAt = nowIso();
+    syncOffer(it);
+    saveRetail();
+    setActive(it.id);
+    A.switchTab('single');
+    renderAll();
+    const sec = $('#verifySection');
+    if (sec) sec.scrollIntoView({ block: 'start' });
+    const live = (it.candidates || []).filter((c) => !c.rejectedAt);
+    const st = Core.retailStatus(it);
+    A.showBanner(st === 'confirmed' ? `${esc(b.type)} ${esc(b.code)}: matched to Amazon <b>${esc(it.match.asin)}</b>${it.match.by === 'upc' ? ' automatically (same UPC on the Amazon listing)' : ''}. Enter the store price to see the profit.`
+      : live.length > 1 ? `${esc(b.type)} ${esc(b.code)}: <b>${live.length} Amazon listings</b> could be this product — choose the right one below.`
+        : live.length === 1 ? `${esc(b.type)} ${esc(b.code)}: one possible Amazon listing — compare it below and confirm.`
+          : `${esc(b.type)} ${esc(b.code)}: no Amazon listing found automatically — see why below.`);
+    return it;
+  }
+
   // ---------- Review Queue (Product Finder) ----------
   function rankedDeals() {
     const out = [];
@@ -681,7 +863,7 @@
       const p = d ? d.p : null;
       const r = d && d.r ? d.r : A.resolve(null, A.freshOverrides());
       return {
-        kind: 'retail', retailId: it.id, source: it.store || 'Retailer', store: it.store || 'Retailer', title: it.title, brand: it.brand, size: it.size,
+        kind: 'retail', retailId: it.id, source: it.store || (it.origin === 'scan' ? 'Scanned item' : 'Retailer'), store: it.store || (it.origin === 'scan' ? 'Scanned item' : 'Retailer'), title: it.title, brand: it.brand, size: it.size,
         pack: p && p.packCount, asin: st === 'confirmed' ? it.match.asin : null, upc: Core.retailCode(it), category: (p && p.rootCategory) || '',
         buy: d ? d.buyCost : it.price != null ? Math.round((it.price + (it.shipping || 0)) * 100) / 100 : null, buySrc: priceSrcOf(it) === 'page' ? 'page' : 'manual', buyAt: it.checkedAt || it.readAt, buyVerb: d ? 'checked' : 'per listing (no Amazon match yet),', ratio: 1, p, r, ov: d ? d.x.ov : null,
         sell: d && d.sell ? d.sell.value : null, profit: d && d.ok ? d.profit : null, roi: d && d.ok ? d.roi : null,
@@ -736,6 +918,7 @@
     if (k === 'notfound') { it.match = { status: 'notfound', at: nowIso() }; it.updatedAt = nowIso(); saveRetail(); afterChange(it, 'Marked Not found on Amazon.'); return; }
     if (k === 'unnotfound') { it.match = {}; saveRetail(); renderAll(); return; }
     if (k === 'unconfirm') { dropConfirmUpc(it.match.asin); it.match = {}; syncOffer(it); saveRetail(); afterChange(it, 'Confirmation undone — this product is Needs review again.'); return; }
+    if (k === 'checkpacks') { const asin = it.match.asin; it.match = {}; syncOffer(it); saveRetail(); V.sel = asin; renderAll(); A.showBanner('Enter how many items are in the Amazon listing and in the scanned item, then confirm.'); return; }
     if (k === 'dealcheck') { openDeal(it); return; }
     if (k === 'wtb') { A.openDealCheck(it.match.asin).then(() => A.switchTab('wtb')); return; }
     if (k === 'buy') { addToBuy(it); return; }
@@ -750,6 +933,20 @@
       e.preventDefault();
       const it = byId(f.dataset.id);
       if (it && saveEdit(it, f)) { V.edit = false; afterChange(it, 'Saved the details.'); }
+    } else if (f.matches('#verifySection form[data-v="storeprice"]')) {
+      e.preventDefault();
+      const it = byId(f.dataset.id);
+      if (!it) return;
+      const store = f.querySelector('[data-in="store"]').value.trim().slice(0, 60);
+      const pv = f.querySelector('[data-in="price"]').value.trim();
+      const v = pv === '' ? null : num(pv);
+      if (pv !== '' && !(v > 0)) { A.showBanner('Type the price on the shelf or price tag.', 'error'); return; }
+      if (store) { it.store = store; it.fieldSrc.store = 'you'; }
+      if (v != null) addRetailPrice(it, round2(v), nowIso(), 'manual');
+      const stk = f.querySelector('[data-in="stock"]').value;
+      if (stk) { it.availability = stk; it.fieldSrc.availability = 'you'; }
+      it.updatedAt = nowIso(); syncOffer(it); saveRetail();
+      afterChange(it, `Saved${store ? ' ' + esc(store) : ''}${v != null ? ' price ' + money(v) + ' (Manual, today)' : ''}.`);
     } else if (f.id === 'rqAddForm') {
       e.preventDefault();
       addByHand(f);
@@ -762,6 +959,6 @@
   document.addEventListener('apd:settings', renderAll);
   A.storeReady.then(renderAll);
 
-  Object.assign(A, { retailAddToBuy: (id) => { const it = byId(id); if (it) addToBuy(it); }, receiveRetail, receiveAmazon, retailFinderRows: finderRows, retailDeal, retailIssues: issuesOf, activeRetail: activeItem, setActiveRetail: (id) => { setActive(id); renderAll(); } });
+  Object.assign(A, { scanCode, retailAddToBuy: (id) => { const it = byId(id); if (it) addToBuy(it); }, receiveRetail, receiveAmazon, retailFinderRows: finderRows, retailDeal, retailIssues: issuesOf, activeRetail: activeItem, setActiveRetail: (id) => { setActive(id); renderAll(); } });
   A.receiveOffer = receiveRetail; // older extension versions
 })();
