@@ -9,7 +9,7 @@
 
   // Same mapping as Store.save in app.js: the in-memory data is always the newest.
   function currentStores() {
-    return { 'amazon-items': Store.items, 'supplier-lists': Store.lists, offers: Store.offers, 'buy-list': Store.buyList, 'match-decisions': Store.decisions, 'retail-items': Store.retail, 'test-buys': Store.testBuys };
+    return { 'amazon-items': Store.items, 'supplier-lists': Store.lists, offers: Store.offers, 'buy-list': Store.buyList, 'match-decisions': Store.decisions, 'retail-items': Store.retail, 'test-buys': Store.testBuys, discover: Store.discover, suppliers: Store.suppliers };
   }
   function browserKeys() {
     const out = {};

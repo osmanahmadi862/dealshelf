@@ -23,7 +23,21 @@
     e.checks = e.checks || {};
     if (e.checks.pack === undefined) e.checks.pack = Boolean(e.checks.match);
     if (e.checks.stock === undefined) e.checks.stock = Boolean(e.checks.cost);
+    syncEligibility(e);
     return e;
+  }
+  // Selling eligibility lives on the Amazon product, so Deal Check, the scan result and every Buy List row agree.
+  // An older Buy List tick ("eligibility confirmed") is carried over to the product once.
+  function syncEligibility(e) {
+    if (!A.eligibility || !e.asin) return;
+    const el = A.eligibility(e.asin).code;
+    if (el === 'unchecked' && e.checks.eligible) {
+      const it = A.ensureItem(e.asin);
+      it.eligibility = { status: 'eligible', at: e.updatedAt || e.createdAt || nowIso(), by: 'buy-list' };
+      Store.save('amazon-items');
+      return;
+    }
+    e.checks.eligible = el === 'eligible';
   }
   const isStale = (at) => Core.isStale(at, staleLimit());
   const SEL = new Set(); // deals ticked "Select for order" (this session only)
@@ -136,7 +150,7 @@
     let e = Store.buyList.find((x) => x.asin === d.asin && supplierKey(x.supplier) === supplierKey(supplier));
     const isNew = !e;
     if (!e) {
-      e = { id: 'B' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), asin: d.asin, createdAt: now, status: 'review', checks: { match: false, pack: false, stock: false, cost: false, eligible: false }, notes: '' };
+      e = { id: 'B' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), asin: d.asin, createdAt: now, status: 'review', checks: { match: false, pack: false, stock: false, cost: false, eligible: A.eligibility(d.asin).code === 'eligible' }, notes: '' };
       Store.buyList.push(e);
     }
     e.amazon = {
@@ -226,8 +240,9 @@
       <div class="deal-grid">
         <div class="checklist">
           <h4>Before you buy ${allChecked ? '<span class="ok-tag">All checked</span>' : ''}</h4>
-          ${CHECKS.map(([k, label, tip]) => `<label class="check" title="${esc(tip)}"><input type="checkbox" data-check="${k}" ${e.checks && e.checks[k] ? 'checked' : ''}> ${label}</label>`).join('')}
-          <p class="hint">“Ready to buy” needs all five ticked, a confirmed match and complete numbers.</p>
+          ${CHECKS.filter(([k]) => k !== 'eligible').map(([k, label, tip]) => `<label class="check" title="${esc(tip)}"><input type="checkbox" data-check="${k}" ${e.checks && e.checks[k] ? 'checked' : ''}> ${label}</label>`).join('')}
+          ${A.eligibilityControl(e.asin)}
+          <p class="hint">“Ready to buy” needs these four ticked, selling eligibility you checked in Seller Central, a confirmed match and complete numbers.</p>
         </div>
         <div class="deal-update">
           <h4>Update prices, then recalculate</h4>
@@ -379,8 +394,11 @@
   // Everything that keeps a deal in Review.
   function readyBlockers(e) {
     const out = [];
-    const miss = CHECKS.filter(([k]) => !(e.checks && e.checks[k])).map(([, l]) => l);
+    const el = A.eligibility(e.asin).code;
+    const miss = CHECKS.filter(([k]) => k !== 'eligible' && !(e.checks && e.checks[k])).map(([, l]) => l);
     if (miss.length) out.push('tick the checks — ' + miss.join('; '));
+    if (el === 'restricted') out.push('it is restricted in Seller Central — you can’t sell it');
+    else if (el !== 'eligible') out.push('check selling eligibility in Seller Central (it is Not checked)');
     const c = e.calc || {};
     const s0 = e.supplier || {};
     if (!s0.matchConfirmed) out.push('confirm the Amazon match');
@@ -504,6 +522,7 @@
   });
 
   document.addEventListener('apd:settings', () => { if (onBuy) render(); });
+  document.addEventListener('apd:eligibility', () => { for (const e of Store.buyList) if (e.checks) syncEligibility(e); if (onBuy) render(); });
   let onBuy = false;
   document.addEventListener('apd:tab', (ev) => { onBuy = ev.detail === 'buy'; if (onBuy) { syncPrices(); render(); } });
   document.addEventListener('apd:store', () => {
@@ -651,6 +670,9 @@
             if (f.stock) s.stock = f.stock;
             dirty = true;
           }
+          // The store name or link set later on the scan result (or the extension) follows to the Buy List row.
+          if (f && f.store && !/^Scanned item/.test(f.store) && f.store !== s.store) { s.store = f.store; dirty = true; }
+          if (f && f.url && f.url !== s.url) { s.url = f.url; dirty = true; }
           const stillYours = f && f.matchConfirmedAt && f.asin === e.asin;
           if (f && f.retailId && !stillYours && s.matchConfirmed) { s.matchConfirmed = false; matchLost = true; dirty = true; }
           else if (stillYours && !s.matchConfirmed) { s.matchConfirmed = true; if (/no longer confirmed/.test(e.reviewReason || '')) e.reviewReason = 'you confirmed the Amazon match again — tick the checks to make it Ready'; dirty = true; }
@@ -714,8 +736,8 @@
     const extra = (+t.shipping || 0) + (+t.other || 0); // inbound shipping and other costs for the whole batch
     const qty = +t.qty || 0;
     const extraForSold = qty ? extra * Math.min(1, sum.netSold / qty) : 0;
-    const actual = sum.actualProfit - extraForSold;
-    return Object.assign(sum, { extra, actual, actualPerUnit: sum.netSold ? actual / sum.netSold : null, diffPerUnit: sum.netSold && t.estPerUnit != null ? actual / sum.netSold - t.estPerUnit : null });
+    const actual = sum.missingCost ? null : sum.actualProfit - extraForSold;
+    return Object.assign(sum, { extra, actual, actualPerUnit: actual != null && sum.netSold ? actual / sum.netSold : null, diffPerUnit: actual != null && sum.netSold && t.estPerUnit != null ? actual / sum.netSold - t.estPerUnit : null });
   }
   function tbCard(t) {
     const x = tbStats(t);
@@ -739,12 +761,13 @@
         ${(t.sales || []).map((sl, i) => `<tr><td>${esc(sl.at || '')}</td><td class="num">${esc(sl.qty)}</td><td class="num">${money(+sl.price || 0)}</td><td class="num">${money(+sl.fees || 0)}</td><td class="num">${money(+sl.refund || 0)}</td><td class="num">${esc(sl.returned || 0)}</td><td><button type="button" class="ghost" data-tbdel="${i}">Delete</button></td></tr>`).join('')}
         <tr class="tb-add"><td><input data-sale="at" type="date" value="${localDay()}"></td><td><input data-sale="qty" type="number" min="0" step="1" placeholder="units"></td><td><input data-sale="price" type="number" min="0" step="0.01" placeholder="$ each"></td><td><input data-sale="fees" type="number" min="0" step="0.01" placeholder="$ total"></td><td><input data-sale="refund" type="number" min="0" step="0.01" placeholder="$"></td><td><input data-sale="returned" type="number" min="0" step="1" placeholder="0"></td><td><button type="button" class="primary" data-tbadd>Add sale</button></td></tr>
       </tbody></table>
+      ${x.oversold ? `<div class="warn">You recorded ${x.netSold} units sold but only ${x.qty} purchased. Check <b>Quantity purchased</b> and <b>Total purchase cost</b> — the cost per unit comes from them.</div>` : ''}
       <div class="deal-nums tb-nums">
         <div><div class="k">Units sold</div><div class="v">${x.netSold}</div><div class="cost-sub">${x.returned ? `${x.sold} sold, ${x.returned} returned` : ''}</div></div>
         <div><div class="k">Units remaining</div><div class="v">${x.left}</div></div>
         <div><div class="k">Days to sell</div><div class="v">${x.daysToSell != null ? dd(x.daysToSell) : '—'}</div><div class="cost-sub">${x.daysToSell == null && x.daysSoFar != null ? `${dd(x.daysSoFar)} so far${x.estDaysLeft != null ? ` · about ${dd(x.estDaysLeft)} left at this pace` : ''}` : ''}</div></div>
         <div><div class="k">Revenue</div><div class="v">${money(round2(x.revenue))}</div><div class="cost-sub">fees ${money(round2(x.fees))} · refunds ${money(round2(x.refunds))}</div></div>
-        <div><div class="k">Actual profit so far</div><div class="v ${signCls(x.actual)}">${money(round2(x.actual))}</div><div class="cost-sub">${x.actualPerUnit != null ? money(round2(x.actualPerUnit)) + ' per unit sold' : 'no sales yet'} ${badge('calc')}</div></div>
+        <div><div class="k">Actual profit so far</div>${x.actual == null ? `<div class="v"><span class="na">Not calculated</span></div><div class="cost-sub">Enter the ${[!(+t.qty > 0) ? 'quantity purchased' : '', !(+t.totalCost > 0) ? 'total purchase cost' : ''].filter(Boolean).join(' and ')} — the cost of what sold depends on ${!(+t.qty > 0) && !(+t.totalCost > 0) ? 'both' : 'it'}.</div>` : `<div class="v ${signCls(x.actual)}">${money(round2(x.actual))}</div><div class="cost-sub">${x.actualPerUnit != null ? money(round2(x.actualPerUnit)) + ' per unit sold' : 'no sales yet'} ${badge('calc')}</div>`}</div>
         <div><div class="k">Estimated vs actual / unit</div><div class="v">${t.estPerUnit != null ? money(t.estPerUnit) : '—'} → ${x.actualPerUnit != null ? money(round2(x.actualPerUnit)) : '—'}</div><div class="cost-sub ${x.diffPerUnit != null ? signCls(x.diffPerUnit) : ''}">${x.diffPerUnit != null ? (x.diffPerUnit >= 0 ? '+' : '') + money(round2(x.diffPerUnit)) + ' per unit vs estimate' : ''}</div></div>
       </div>
       <p class="hint">Actual profit = sales − Amazon fees − refunds − the cost of the units sold (total cost ÷ quantity) − their share of the batch shipping and other costs. Every number here is what you typed.</p>

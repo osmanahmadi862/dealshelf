@@ -19,8 +19,8 @@
     return Math.round(s / 86400) + ' days ago';
   }
   const when = (iso) => (iso ? `<span title="${esc(fmtTime(iso))}">${esc(ago(iso))}</span>` : '—');
-  const SRC_LABEL = { keepa: 'Keepa', manual: 'Manual', csv: 'Imported', est: 'Estimated', default: 'Default', missing: 'Missing', upcitemdb: 'UPCitemdb', page: 'Read from page', 'amazon-page': 'Amazon page', calc: 'Calculated', confirmed: 'Confirmed', review: 'Needs review', notfound: 'Not found', notmatch: 'Not a match', offer: 'Retailer offer', unavailable: 'Unavailable' };
-  const SRC_TIP = { keepa: 'From Keepa, a connected data source', manual: 'Entered or verified by you', csv: 'From a supplier CSV you imported', est: 'Calculated estimate — check it', default: 'Your default from Settings', missing: 'Not recorded yet', upcitemdb: 'From the free UPCitemdb lookup (a connected source) — check it',
+  const SRC_LABEL = { keepa: 'Keepa', manual: 'Manual', csv: 'Imported', est: 'Estimated', default: 'Default', missing: 'Missing', upcitemdb: 'UPCitemdb', 'open-catalog': 'Open catalog', 'saved-upc': 'Saved product', scan: 'Scanned', page: 'Read from page', 'amazon-page': 'Amazon page', calc: 'Calculated', confirmed: 'Confirmed', review: 'Needs review', notfound: 'Not found', notmatch: 'Not a match', offer: 'Retailer offer', unavailable: 'Unavailable' };
+  const SRC_TIP = { keepa: 'From Keepa, a connected data source', manual: 'Entered or verified by you', csv: 'From a supplier CSV you imported', est: 'Calculated estimate — check it', default: 'Your default from Settings', missing: 'Not recorded yet', upcitemdb: 'From the free UPCitemdb lookup (a connected source) — check it', 'open-catalog': 'From a free public catalog (Open Facts) — check it against the package', 'saved-upc': 'From an Amazon product you saved with this UPC',
     page: 'Read by the DealShelf Link extension from the retailer page you opened, at the time shown', 'amazon-page': 'Read by the DealShelf Link extension from the Amazon page you opened, at the time shown', calc: 'Calculated by DealShelf from the numbers above',
     confirmed: 'You confirmed this is the same product', review: 'Not confirmed by you yet', notfound: 'You searched Amazon and found no listing', notmatch: 'You said it is not the same product', offer: 'From a saved retailer offer', unavailable: 'No source has this value' };
   const badge = (src) => `<span class="src src-${src}" title="${SRC_TIP[src] || ''}">${SRC_LABEL[src] || src}</span>`;
@@ -65,15 +65,24 @@
     decisions: {}, // your match checks for supplier rows: "listId:row" -> { asin, supplierPack, at } or { reject: true }
     retail: [],  // Walmart/Target products you sent or added, with their Amazon verification
     testBuys: [], // Test Buy Tracker batches
+    discover: [], // Amazon products from Best Sellers / search pages you sent with the Edge extension
+    suppliers: { business: {}, list: [] }, // your business details and the supplier directory
+    observations: [], // dated readings of Discover products (price, ranks, ratings) from pages you collected, files and APIs
     loaded: false,
     timers: {},
     async load() {
       const get = async (name, fallback) => {
         try { const b = await api('/api/store/' + name); return b && b.data != null ? b.data : fallback; } catch { return fallback; }
       };
-      [this.items, this.lists, this.offers, this.buyList, this.decisions, this.retail, this.testBuys] = await Promise.all([
+      [this.items, this.lists, this.offers, this.buyList, this.decisions, this.retail, this.testBuys, this.discover, this.suppliers, this.observations] = await Promise.all([
         get('amazon-items', {}), get('supplier-lists', []), get('offers', []), get('buy-list', []), get('match-decisions', {}), get('retail-items', []), get('test-buys', []),
+        get('discover', []), get('suppliers', { business: {}, list: [] }), get('observations', []),
       ]);
+      if (!Array.isArray(this.observations)) this.observations = [];
+      if (!Array.isArray(this.discover)) this.discover = [];
+      if (!this.suppliers || typeof this.suppliers !== 'object' || Array.isArray(this.suppliers)) this.suppliers = { business: {}, list: [] };
+      this.suppliers.business = this.suppliers.business || {};
+      this.suppliers.list = Array.isArray(this.suppliers.list) ? this.suppliers.list : [];
       for (const it of Object.values(this.items)) Core.migrateItem(it); // older saves: start price history from the last verified price
       // Match checks used to live in this browser only; move them to the data folder once.
       const old = load('apd:scanDecisions', null);
@@ -92,7 +101,7 @@
     },
     itemByCode(code) { const k = Core.canonCode(code); const a = k && this.byUpc && this.byUpc.get(k); return a ? this.items[a] : null; },
     save(name) {
-      const data = { 'amazon-items': this.items, 'supplier-lists': this.lists, offers: this.offers, 'buy-list': this.buyList, 'match-decisions': this.decisions, 'retail-items': this.retail, 'test-buys': this.testBuys }[name];
+      const data = { 'amazon-items': this.items, 'supplier-lists': this.lists, offers: this.offers, 'buy-list': this.buyList, 'match-decisions': this.decisions, 'retail-items': this.retail, 'test-buys': this.testBuys, discover: this.discover, suppliers: this.suppliers, observations: this.observations }[name];
       clearTimeout(this.timers[name]);
       this.timers[name] = setTimeout(async () => {
         try { await api('/api/store/' + name, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data }) }); }
@@ -128,13 +137,18 @@
   function renderKeepaPill() {
     const p = $('#keepaStatus');
     if (PHONE) { p.className = 'pill ok'; p.textContent = 'Phone app · data on this phone'; p.title = 'Your data is saved on this phone only. Keepa needs DealShelf on a computer.'; }
-    else if (!keepaState.hasKey) { p.className = 'pill off'; p.textContent = 'Keepa key not set'; }
+    else if (!keepaState.hasKey) { p.className = 'pill off keepa-only'; p.textContent = 'Keepa key not set'; }
     else if (keepaState.keyError) { p.className = 'pill off'; p.textContent = 'Keepa error: ' + keepaState.keyError; }
     else {
       p.className = 'pill ok';
       const t = keepaState.tokens && keepaState.tokens.tokensLeft;
       p.textContent = 'Keepa connected' + (typeof t === 'number' ? ` · ${t.toLocaleString()} tokens left` : '');
     }
+    // No Keepa key: hide every Keepa control and prompt. They come back when a key is saved in Settings.
+    const noKeepa = !keepaState.hasKey;
+    document.body.classList.toggle('no-keepa', noKeepa);
+    const ks = $('#keepaSettings'); if (ks && !noKeepa) ks.open = true;
+    if (noKeepa) ['#sellRef', '#feeSource'].forEach((id) => { const s = $(id); if (s && s.selectedOptions[0] && s.selectedOptions[0].classList.contains('keepa-only')) { s.value = id === '#sellRef' ? 'auto' : 'manual'; s.dispatchEvent(new Event('change')); } });
     if ($('#sourcesInfo')) renderSources();
     $('#keyState').innerHTML = keepaState.hasKey
       ? `Key saved on this computer (ends in <b>${esc((keepaState.keyHint || '').replace('…', ''))}</b>)${keepaState.keyError ? ' — <span class="neg">' + esc(keepaState.keyError) + '</span>' : ''}`
@@ -304,6 +318,51 @@
     return Store.items[asin];
   }
 
+  // Selling eligibility: only Seller Central can tell you. DealShelf records what you found there, nothing else.
+  function eligibility(asin) { return Core.eligibilityOf(asin ? Store.items[asin] : null); }
+  function setEligibility(asin, status, by = 'you') {
+    if (!asin) return;
+    const it = ensureItem(asin);
+    if (status === 'eligible' || status === 'restricted') it.eligibility = { status, at: nowIso(), by };
+    else delete it.eligibility;
+    Store.save('amazon-items');
+    let changed = false;
+    for (const e of Store.buyList || []) {
+      if (e.asin !== asin) continue;
+      e.checks = e.checks || {};
+      const want = status === 'eligible';
+      if (e.checks.eligible !== want) { e.checks.eligible = want; changed = true; }
+      if (!want && e.status === 'ready') { e.status = 'review'; e.reviewReason = status === 'restricted' ? 'Restricted in Seller Central' : 'Selling eligibility not checked'; changed = true; }
+    }
+    if (changed) Store.save('buy-list');
+    document.dispatchEvent(new CustomEvent('apd:eligibility', { detail: { asin, status } }));
+  }
+  function eligibilityControl(asin) {
+    if (!asin) return '';
+    const e = eligibility(asin);
+    const cls = { unchecked: 'elig-no', eligible: 'elig-ok', restricted: 'elig-bad' }[e.code];
+    return `<div class="elig ${cls}" data-elig-asin="${esc(asin)}"><b>Selling eligibility:</b> ${esc(e.label)}${e.at ? ` <span class="muted small">${esc(fmtTime(e.at))}</span>` : ''}
+      <span class="row tight wrap"><a class="btn" href="${esc(Core.SELLER_CENTRAL_SEARCH(asin))}" target="_blank" rel="noopener noreferrer">Check in Seller Central ↗</a>
+      ${e.code !== 'eligible' ? '<button type="button" data-elig="eligible">I can sell it</button>' : ''}
+      ${e.code !== 'restricted' ? '<button type="button" data-elig="restricted">It’s restricted</button>' : ''}
+      ${e.code !== 'unchecked' ? '<button type="button" class="ghost" data-elig="unchecked">Clear</button>' : ''}</span>
+      ${e.code === 'unchecked' ? '<span class="sub muted">DealShelf can’t see your Seller Central account. Look up the ASIN there (Catalog → Add products) and mark what it says.</span>' : ''}</div>`;
+  }
+  // Any eligibility control on the page: buttons marked data-elig inside an element with data-elig-asin.
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('[data-elig]');
+    if (!b) return;
+    const box = b.closest('[data-elig-asin]');
+    if (!box) return;
+    ev.preventDefault();
+    setEligibility(box.dataset.eligAsin, b.dataset.elig);
+    const lbl = { eligible: 'you can sell it', restricted: 'restricted', unchecked: 'not checked' }[b.dataset.elig];
+    showBanner(`Selling eligibility for ${esc(box.dataset.eligAsin)} saved as <b>${esc(lbl)}</b>.`);
+  });
+  document.addEventListener('apd:eligibility', () => { if (S.product) recompute(); });
+  // A sale added in the Test Buy Tracker shows up in Deal Check's sales card straight away.
+  document.addEventListener('apd:store', () => { if (S.product && S.product.asin) renderSales(); });
+
   // Record the Amazon price you see on the listing: becomes the latest price and is kept in its price history.
   function recordAmazonPrice(asin, value, note) {
     const it = ensureItem(asin);
@@ -422,7 +481,7 @@
     const p = S.product;
     const card = $('#productCard');
     if (!p) {
-      card.innerHTML = '<p class="muted">Paste an Amazon US link, ASIN or UPC and click <b>Check deal</b>. Then open the listing, record the price you see, and enter the FBA fee. Keepa is optional.</p>';
+      card.innerHTML = '<p class="muted">Paste an Amazon US link, ASIN or UPC and click <b>Check deal</b>. Then open the listing, record the price you see, and enter the FBA fee.</p>';
       $('#pricesCard').hidden = true;
       $('#chartCard').hidden = true;
       return;
@@ -447,10 +506,12 @@
             <dt>ASIN</dt><dd><a href="https://www.amazon.com/dp/${esc(p.asin)}" target="_blank" rel="noopener noreferrer">${esc(p.asin)}</a></dd>
             <dt>Brand</dt><dd>${esc(p.brand || '—')}${p.brand ? fsrc('brand') : ''}</dd>
             <dt>Size</dt><dd>${esc(p.size || '—')}${p.size ? fsrc('size') : ''}</dd>
+            ${p.model ? `<dt>Model</dt><dd>${esc(p.model)}${fsrc('model')}</dd>` : ''}
+            <dt>Color</dt><dd>${esc(p.color || '—')}${p.color ? fsrc('color') : ''}</dd>
             <dt>Variant</dt><dd>${esc(p.variant || '—')}${p.variant ? fsrc('variant') : ''}</dd>
             <dt>Pack count</dt><dd>${p.packCount || '—'}${p.packCount ? fsrc('packCount') : ''}</dd>
             <dt>UPC/EAN</dt><dd>${esc((p.upcList || []).slice(0, 3).join(', ') || '—')}</dd>
-            <dt>Category</dt><dd>${esc(p.rootCategory || '—')}${p.category && p.category !== p.rootCategory ? ' › ' + esc(p.category) : ''}</dd>
+            <dt>Category</dt><dd>${esc(p.rootCategory || p.category || '—')}${p.rootCategory && p.category && p.category !== p.rootCategory ? ' › ' + esc(p.category) : ''}</dd>
             ${p.manualOnly ? '<dt>Demand</dt><dd><span class="muted">Data unavailable</span> <span class="muted small">(needs a connected source such as Keepa)</span></dd><dt>Competition</dt><dd><span class="muted">Data unavailable</span></dd>' : `<dt>Sales rank</dt><dd>${p.salesRank && p.salesRank.value != null ? '#' + p.salesRank.value.toLocaleString() + ' ' + badge('keepa') : '—'}</dd>
             <dt>Bought/month</dt><dd>${p.monthlySold ? esc(p.monthlySold.toLocaleString()) + '+ ' + badge('keepa') : '—'}</dd>
             <dt>New offers</dt><dd>${p.offerCountNew != null ? p.offerCountNew + ' ' + badge('keepa') : '—'}</dd>`}
@@ -725,7 +786,7 @@
     const sheet = Core.dealSheet({
       sell: { value: r.sell.value, src: r.sell.src, at: r.sell.at || r.sell.checkedAt || (r.sell.src === 'keepa' ? S.product.keepaLastUpdate : null) },
       buy: r.buyCost ? { value: r.buyCost.value, src: r.buyCost.src, at: r.buyCost.at } : null,
-      parts: P, fees: { missing: feeMissing }, mode: r.mode, match: matchState, packsAssumed: Boolean(m && m.packsAssumed),
+      parts: P, fees: { missing: feeMissing }, mode: r.mode, match: matchState, packsAssumed: Boolean(m && m.packsAssumed), eligibility: eligibility(S.product.asin).code,
       profit: ok ? n.profit : null, roi: ok ? n.roi : null, margin: ok ? n.margin : null,
       plannedUnits: units, targetProfit: settings.targetProfit, targetRoi: settings.targetRoi, staleDays: settings.staleDays || 7,
     });
@@ -769,9 +830,10 @@
     const tp = sheet.totalProfit;
     row(`Total profit for ${sheet.plan ? sheet.plan.amazonUnits || units : units} planned unit${units === 1 ? '' : 's'}`, tp != null ? `<b class="${signCls(tp)}">${money(tp)}</b>` : na('—'), badge('calc'), 'total');
     const flags = sheet.flags.map((f) => `<li class="${f.blocking ? 'block' : 'note'}">${esc(f.text)}</li>`).join('');
-    $('#dealSheet').innerHTML = `${flags ? `<ul class="flag-list">${flags}</ul>` : '<p class="pos small">Every check passed: confirmed match, fees, fresh prices and stock.</p>'}
+    $('#dealSheet').innerHTML = `${flags ? `<ul class="flag-list">${flags}</ul>` : '<p class="pos small">Every check passed: confirmed match, selling eligibility, fees, fresh prices and stock.</p>'}
+      ${eligibilityControl(S.product.asin)}
       <table class="data ds-table"><thead><tr><th>Item</th><th class="num">Amount</th><th>Source · last checked</th></tr></thead><tbody>${rows.join('')}</tbody></table>
-      <p class="hint">“Ready to buy” needs a confirmed match, the Amazon fee, prices checked within ${esc(settings.staleDays || 7)} days, stock that isn’t out, and your profit and ROI targets.</p>`;
+      <p class="hint">“Ready to buy” needs a confirmed match, selling eligibility you checked in Seller Central, the Amazon fee, prices checked within ${esc(settings.staleDays || 7)} days, stock that isn’t out, and your profit and ROI targets.</p>`;
   }
 
   // ---------- Sales & revenue: measured where a source provides them, labelled estimates otherwise ----------
@@ -1140,8 +1202,8 @@
         </div>
       </div>
       <p>${items.length} products ready (${items.filter((x) => x.asin).length} by ASIN, ${items.filter((x) => !x.asin).length} by UPC/EAN)${skipped.length ? `, ${skipped.length} rows skipped <span class="muted small">(${esc(skipped.slice(0, 4).join('; '))}${skipped.length > 4 ? '…' : ''})</span>` : ''}.</p>
-      <p class="muted small">Optional, only with a Keepa key:</p>
-      <div class="row">
+      <p class="muted small keepa-only">Optional, only with a Keepa key:</p>
+      <div class="row keepa-only">
         <button id="runCsv" ${items.length && keepaState.hasKey ? '' : 'disabled'}>Look up ${uniq} products on Keepa</button>
         <span class="muted">≈ ${est.toLocaleString()} tokens${typeof tokens === 'number' ? ` · you have ${tokens.toLocaleString()}` : ''}${!keepaState.hasKey ? ' · Keepa not connected — not needed for Scan Supplier List' : ''}</span>
       </div>
@@ -1520,13 +1582,13 @@
       ['Supplier CSV import', 'Supplier unit cost, case cost, case quantity, pack count, UPC/ASIN. Labelled ' + badge('csv') + '.', yes('Always on'), last(newest(Store.lists, 'importedAt')) + ' <span class="sub">last import</span>', 'None', 'Free'],
       ['UPCitemdb (free plan)', 'Product name, brand, model, pictures and store offers it has seen, from a UPC. Leads to check, not live prices. Labelled ' + badge('upcitemdb') + '.', PHONE ? onComputer : u.enabled ? yes('On') : no('Off'), last(u.lastOk || (u.limits && u.limits.at)), `100 lookups a day${u.limits && u.limits.remaining != null ? ` · ${u.limits.remaining} left today` : ''}`, 'Free (paid plans from $99/month — not used)'],
       ['Keepa API', 'Amazon prices and price history, FBA fee, package size, sales rank, bought per month, offer count, UPC → ASIN lookup. Labelled ' + badge('keepa') + '.', PHONE ? onComputer : k ? yes() : no(), last(kp.lastOk), k && tk ? `${tk.tokensLeft != null ? tk.tokensLeft + ' tokens left' : ''}${tk.refillRate ? ` · ${tk.refillRate}/min` : ''}` : 'Token rate set by your plan (about 1 token per product)', 'Paid: from €49/month (20 tokens/min); Keepa’s €19/month data plan includes 1 token/min'],
-      ['Amazon SP-API', 'Official Amazon catalog (UPC → ASIN), prices, fee estimates and listing restrictions.', no('Not connected — not built yet'), '—', 'Amazon’s per-call rate limits', 'Free API, but needs a Professional seller account and Amazon’s developer approval'],
+      ['Amazon SP-API', 'Official Amazon catalog (UPC → ASIN), prices, fee estimates and listing restrictions.', no('Set up on the Data sources page'), '—', 'Amazon’s per-call rate limits', 'Free with your Professional seller account, after Amazon approves your developer registration'],
       ['Walmart / Target data', 'Live retailer prices and stock.', no('Unavailable'), '—', '—', 'No public API DealShelf can use. Use the extension or the search links, and paste what you find.'],
-    ];
+    ].filter((r) => r[0] !== 'Keepa API' || k); // Keepa is listed only once a key is saved
     $('#sourcesInfo').innerHTML = `<table class="data providers">
       <thead><tr><th>Provider</th><th>What it supplies</th><th>Connected</th><th>Last successful request</th><th>Request limits</th><th>Subscription cost</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td><b>${r[0]}</b></td><td class="small">${r[1]}</td><td>${r[2]}</td><td class="small">${r[3]}</td><td class="small">${r[4]}</td><td class="small">${r[5]}</td></tr>`).join('')}</tbody></table>
-      <p class="hint">DealShelf never turns on a paid service by itself. Demand and competition show <b>Data unavailable</b> unless Keepa (or another real connected source) supplies them; nothing is estimated from formulas. Prices checked December 2026 — check the provider’s site before you subscribe.</p>
+      <p class="hint">DealShelf never turns on a paid service by itself. Demand and competition show <b>Data unavailable</b> unless a real connected source supplies them; nothing is estimated from formulas. Prices checked December 2026 — check the provider’s site before you subscribe.</p>
       <p class="small">${badge('manual')} you entered it · ${badge('page')} read from a retailer page you opened · ${badge('amazon-page')} read from an Amazon page you opened · ${badge('csv')} supplier CSV · ${badge('keepa')} / ${badge('upcitemdb')} connected source · ${badge('est')} estimate · ${badge('calc')} calculated · ${badge('default')} your default · ${badge('missing')} not known yet</p>`;
   }
   $$('#tab-settings input:not(#keyInput), #tab-settings select').forEach((el) => el.addEventListener('change', readSettings));
@@ -1590,7 +1652,7 @@
   renderSaved();
   setProduct(null, null);
   $('#saveBtn').disabled = true;
-  const statusReady = refreshStatus().then(() => { if (PHONE) { if (!localStorage.getItem('apd:phoneWelcome')) { showBanner('Welcome to the DealShelf phone app. Your data stays on this phone. Record the Amazon price you see, scan barcodes, and check deals. To bring your computer’s data, see <b>Settings → Your data</b>.'); localStorage.setItem('apd:phoneWelcome', '1'); } } else if (!keepaState.hasKey) showBanner('Welcome to DealShelf. Keepa is not connected, and that is fine: record the Amazon price you see, import supplier lists and scan for deals. A Keepa key (optional, in <b>Settings</b>) adds automatic prices.'); });
+  const statusReady = refreshStatus().then(() => { if (PHONE) { if (!localStorage.getItem('apd:phoneWelcome')) { showBanner('Welcome to the DealShelf phone app. Your data stays on this phone. Record the Amazon price you see, scan barcodes, and check deals. To bring your computer’s data, see <b>Settings → Your data</b>.'); localStorage.setItem('apd:phoneWelcome', '1'); } } else if (!localStorage.getItem('apd:welcome2')) { showBanner('Welcome to DealShelf. Collect Amazon pages from Edge, import research files and supplier lists, record the Amazon price you see and scan for deals. Amazon’s Selling Partner API (free with your seller account) can be connected on the <b>Data sources</b> page once Amazon approves it.'); localStorage.setItem('apd:welcome2', '1'); } });
 
   // The optional Edge extension opens  http://localhost:5178/#analyze=<ASIN or Amazon link>  ->  load it in Deal Check,
   // or  #offer=<JSON read from a Walmart/Target page>  ->  review it in Deal Check's Find Where to Buy section.
@@ -1599,12 +1661,27 @@
   async function analyzeFromHash() {
     const qp = new URLSearchParams(location.search).get('check');
     if (qp && !location.hash) { history.replaceState(null, '', location.pathname + '#find=' + encodeURIComponent(qp)); }
-    const m = location.hash.match(/^#(analyze|offer|amazon|find)=(.+)$/);
+    if (/^#view=discover$/.test(location.hash)) {
+      history.replaceState(null, '', location.pathname + location.search);
+      await statusReady; // every screen's script has loaded by then
+      await storeReady;
+      switchTab('winners');
+      if (window.APD && window.APD.showWinView) window.APD.showWinView('discover');
+      return;
+    }
+    const m = location.hash.match(/^#(analyze|offer|amazon|find|discover)=(.+)$/);
     if (!m) return;
     let value;
     try { value = decodeURIComponent(m[2]); } catch { value = m[2]; }
     history.replaceState(null, '', location.pathname + location.search);
     await statusReady; // so Keepa is used when a key is set
+    if (m[1] === 'discover') {
+      let data = null;
+      try { data = JSON.parse(value); } catch { /* ignore */ }
+      if (data && typeof data === 'object' && window.APD.receiveDiscover) window.APD.receiveDiscover(data);
+      else showBanner('What the Edge extension sent could not be read. Reload the Amazon page and send it again.', 'error');
+      return;
+    }
     if (m[1] === 'offer' || m[1] === 'amazon') {
       let data = null;
       try { data = JSON.parse(value); } catch { /* ignore */ }
@@ -1632,6 +1709,8 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
     e.preventDefault();
+    const g = $('#gq');
+    if (g && g.offsetParent) { g.focus(); g.select(); return; }
     switchTab('single');
     $('#lookupInput').focus();
     $('#lookupInput').select();
@@ -1667,9 +1746,9 @@
   // Shared with sourcing.js (Find Where to Buy, Product Finder) and handy in the browser console.
   window.APD = {
     $, $$, esc, money, pctFmt, signCls, nowIso, fmtTime, ago, when, badge, num, api, showBanner,
-    Store, storeReady, productFor, dealMatch, ensureItem, resolve, freshOverrides, parseLookup, fetchProducts, productCache,
+    Store, storeReady, parseCsv, productFor, dealMatch, ensureItem, resolve, freshOverrides, parseLookup, fetchProducts, productCache,
     settings: () => settings, keepa: () => keepaState, canKeepa, openDealCheck, switchTab, switchSub, savedList: () => saved, research, noteResearch,
-    recordAmazonPrice, SRC_LABEL, connections: () => conn, setConnLimits, refreshCurrentProduct: () => refreshCurrentProduct(),
+    recordAmazonPrice, eligibility, setEligibility, eligibilityControl, SRC_LABEL, connections: () => conn, setConnLimits, refreshCurrentProduct: () => refreshCurrentProduct(),
     checkDeal: async (v) => { switchTab('single'); $('#lookupInput').value = v; await lookup(false); },
     S, C,
   };

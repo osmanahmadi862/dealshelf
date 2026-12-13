@@ -2,6 +2,8 @@
 // and the Amazon-details editor.
 (function () {
   'use strict';
+  // Was this offer made from a barcode scan (a store price you typed), not read by the Edge extension?
+  const scannedOffer = (f) => Boolean(f.retailId && (window.APD.Store.retail || []).some((r) => r.id === f.retailId && r.origin === 'scan'));
   const A = window.APD;
   const { $, esc, money, pctFmt, signCls, nowIso, fmtTime, when, badge, num, Store } = A;
   const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -440,7 +442,7 @@
           price: f.price, shipping: f.shipping || 0, taxPct: f.taxPct != null ? f.taxPct : s.taxPct || 0, buyQty: f.buyQty || 1,
           checkedAt: f.checkedAt, checkedVerb: f.priceSrc === 'upcitemdb' ? 'last seen by UPCitemdb' : f.source === 'extension' ? (f.priceSrc === 'page' ? 'read from page, confirmed by you,' : 'typed by you,') : 'checked',
           priceSrc: f.priceSrc === 'upcitemdb' ? 'upcitemdb' : f.priceSrc === 'page' ? 'page' : 'manual', fromUpc: f.source === 'upcitemdb',
-          notes: f.notes, ref: f.store, fromExtension: f.source === 'extension', fromLink: f.source === 'link', image: Core.safeImage(f.image), walmartId: f.walmartId || null,
+          notes: f.notes, ref: f.store, fromExtension: f.source === 'extension' && !scannedOffer(f), fromScan: f.source === 'extension' && scannedOffer(f), fromLink: f.source === 'link', image: Core.safeImage(f.image), walmartId: f.walmartId || null,
         };
         issues = Core.compareDetails(p, o, { verified: o.confirmed });
         const linkStore = Core.retailerOfUrl(o.url);
@@ -525,7 +527,7 @@
           const profitCell = x.profit != null ? `<b class="${signCls(x.profit)}">${money(x.profit)}</b><span class="sub">ROI ${pctFmt(x.roi)}</span>${x.review ? '<span class="sub neg">recheck before buying</span>' : ''}` : x.noPrice ? '<span class="neg">Enter price</span>' : !o.confirmed ? '<span class="muted">Confirm the match first</span>' : x.r && !x.r.verdictReady ? `<span class="muted">Needs ${esc(x.r.missing.join(', '))}</span>` : '—';
           return `<tr${o.id ? ` data-oid="${esc(o.id)}"` : ''} class="${x.review ? 'review' : 'confirmed'}">
             <td class="rank">${x.rank || ''}</td>
-            <td>${o.image ? `<img class="thumb offer-pic" src="${esc(o.image)}" alt="" referrerpolicy="no-referrer">` : ''}<b>${esc(o.store)}</b>${o.fromExtension ? '<span class="sub muted">via Edge extension</span>' : ''}${o.fromLink ? `<span class="sub muted">saved link${o.walmartId ? ' · item ' + esc(o.walmartId) : ''}</span>` : ''}${o.fromUpc ? `<span class="sub">${badge('upcitemdb')} lead</span>` : ''}${o.kind === 'csv' && o.store !== o.listName ? `<span class="sub">list: ${esc(o.listName)}</span>` : ''}<span class="sub">${matchTag}</span></td>
+            <td>${o.image ? `<img class="thumb offer-pic" src="${esc(o.image)}" alt="" referrerpolicy="no-referrer">` : ''}<b>${esc(o.store)}</b>${o.fromExtension ? '<span class="sub muted">via Edge extension</span>' : ''}${o.fromScan ? '<span class="sub muted">from your barcode scan</span>' : ''}${o.fromLink ? `<span class="sub muted">saved link${o.walmartId ? ' · item ' + esc(o.walmartId) : ''}</span>` : ''}${o.fromUpc ? `<span class="sub">${badge('upcitemdb')} lead</span>` : ''}${o.kind === 'csv' && o.store !== o.listName ? `<span class="sub">list: ${esc(o.listName)}</span>` : ''}<span class="sub">${matchTag}</span></td>
             <td class="detail">${esc(o.title || '—')}<span class="sub">${esc(o.brand || 'brand ?')} · ${o.size ? esc(o.size) + ' ' + srcBadge(o.sizeSrc) : 'size ?'} · ${esc(o.variant || 'variant —')}</span>${o.notes ? `<span class="sub">${esc(o.notes)}</span>` : ''}</td>
             <td class="num">${o.price == null
               ? `<span class="neg">Price not entered</span><form class="wprice" data-wprice="${esc(o.id)}"><input type="number" min="0" step="0.01" placeholder="$" aria-label="Item price" required><button type="submit">Save</button></form>`
@@ -1124,7 +1126,7 @@
     const k = A.canKeepa();
     $('#finderCount').textContent = `${list.length.toLocaleString()} of ${F.rows.length.toLocaleString()} products`;
     $('#finderSources').innerHTML = `From ${kinds.list.toLocaleString()} supplier-list row${kinds.list === 1 ? '' : 's'}, ${kinds.retail} retailer product${kinds.retail === 1 ? '' : 's'}, ${kinds.saved} saved calculation${kinds.saved === 1 ? '' : 's'} and ${kinds.checked} checked product${kinds.checked === 1 ? '' : 's'} with no source yet. ` +
-      (k ? 'Demand from Keepa where looked up.' : '<b>Demand: data unavailable</b> without Keepa — DealShelf never estimates sales.');
+      (k ? 'Demand from Keepa where looked up.' : '<b>Demand: data unavailable</b> without a connected data source — DealShelf never estimates sales.');
     const missingKeepa = F.rows.filter((x) => x.kind === 'list' && (x.asin || x.upc) && !(x.p && !x.p.manualOnly)).length;
     const kb = $('#finderKeepa');
     kb.hidden = !(k && missingKeepa);
@@ -1177,13 +1179,17 @@
         const why = a.tier === 'ranked' ? a.reasons.map((r) => `<li>${esc(r)}</li>`).join('')
           : a.tier === 'missing' ? `<li class="need">Missing: ${esc(a.missing.join(', '))}</li>${a.review.map((r) => `<li class="need">${esc(r)}</li>`).join('')}`
           : a.review.map((r) => `<li class="need">${esc(r)}</li>`).join('');
-        const statusCell = `<span class="status ${cls}">${esc(a.status)}</span><ul class="why">${why}${a.warnings.map((w) => `<li class="warn-li">${esc(w)}</li>`).join('')}</ul>`;
+        const el = x.asin ? A.eligibility(x.asin) : null;
+        const eligLi = a.tier === 'ranked' && el && el.code !== 'eligible' ? `<li class="${el.code === 'restricted' ? 'need' : 'warn-li'}">Selling eligibility: ${esc(el.code === 'restricted' ? 'Restricted in Seller Central' : 'Not checked')}</li>` : '';
+        const statusCell = `<span class="status ${cls}">${esc(a.status)}</span><ul class="why">${why}${eligLi}${a.warnings.map((w) => `<li class="warn-li">${esc(w)}</li>`).join('')}</ul>`;
         const acts = [];
-        if (x.asin) acts.push(`<button type="button" class="${a.canBuy ? '' : 'primary'}" data-fdeal="${i}">${a.tier === 'ranked' ? 'Open in Deal Check' : 'Review in Deal Check'}</button>`);
-        if (x.kind === 'retail') acts.push(`<button type="button" data-fix="open" data-id="${esc(x.retailId)}">Verification</button>`);
+        const onList = x.asin && Store.buyList.some((e) => e.asin === x.asin);
+        // The highlighted button is the next step: link the listing, verify it, or (once every number is in) add it to the Buy List.
+        const main = a.canBuy && !onList ? 'buy' : !x.asin && x.kind !== 'retail' ? 'link' : x.kind === 'retail' && a.tier !== 'ranked' ? 'verify' : 'deal';
+        if (x.asin) acts.push(`<button type="button" class="${main === 'deal' ? 'primary' : ''}" data-fdeal="${i}">${a.tier === 'ranked' ? 'Open in Deal Check' : 'Review in Deal Check'}</button>`);
+        if (x.kind === 'retail') acts.push(`<button type="button" class="${main === 'verify' ? 'primary' : ''}" data-fix="open" data-id="${esc(x.retailId)}">Verification</button>`);
         if (!x.asin && x.kind !== 'retail') acts.push(`<button type="button" class="primary" data-flink="${i}">Link to Amazon</button>`);
-        acts.push(a.canBuy ? `<button type="button" class="primary" data-fbuy="${i}">Add to Buy List</button>`
-          : `<button type="button" disabled title="Only ranked deals (match confirmed, every number recorded) can go on the Buy List">Add to Buy List</button>`);
+        if (a.canBuy) acts.push(`<button type="button" class="${main === 'buy' ? 'primary' : ''}" data-fbuy="${i}">${onList ? 'Update on Buy List' : 'Add to Buy List'}</button>`);
         if (x.kind !== 'retail' && (x.asin || x.upc)) acts.push(`<button type="button" class="ghost" data-fwtb="${i}">Where to buy</button>`);
         return `<tr class="${a.tier === 'notmatch' ? 'dim' : ''}">
           <td class="rank" data-label="Rank">${showRank ? rank : ''}</td>
@@ -1448,7 +1454,7 @@
     const ready = R.filter((x) => x.ready);
     const meet = ready.filter(meetsTarget).length;
     let html = stat('all', R.length, `rows in “${esc(SC.list.name)}”`) +
-      stat('ready', ready.length, `ready deals · ${meet} meet your target`) +
+      stat('ready', ready.length, `verified deals · ${meet} meet your target`) +
       stat('review', c((x) => !x.ready), 'in the Review queue', true) +
       stat('price', c((x) => x.kinds.has('price')), 'missing Amazon price', true) +
       stat('fee', c((x) => x.kinds.has('fee')), 'missing FBA fee', true) +
@@ -1692,11 +1698,14 @@
   };
   document.addEventListener('apd:store', onData);
   document.addEventListener('apd:settings', onData);
+  document.addEventListener('apd:eligibility', onData);
 
   A.editItem = editItem;
   // For Winning Products: the same rows and checks Product Finder uses.
   A.finderData = () => { buildFinder(); F.dirty = true; return F.rows.map((x) => ({ x, a: assessRow(x) })); };
   A.finderToBuyList = finderToBuyList;
+  // Winning Products: link a supplier-list row to its Amazon listing (same dialog as Product Finder's Link to Amazon).
+  A.finderLinkRow = (x) => editItem({ upc: x.upc, title: x.title, brand: x.brand, size: x.size, packCount: x.rowPack, category: x.category }, () => { F.dirty = true; document.dispatchEvent(new CustomEvent('apd:store')); });
   A.openWhereToBuy = openWhereToBuy;
   A.offerRowsFor = (p) => offerRows(p);
   A.scanReviewCount = () => (SC.ran ? SC.rows.filter((x) => !x.ready && x.p).length : null);

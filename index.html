@@ -2,20 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="dealshelf-version" content="9e3ff24aa310">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://m.media-amazon.com https://images-na.ssl-images-amazon.com https://i5.walmartimages.com https://target.scene7.com https://images.openfoodfacts.org https://images.openproductsfacts.org; connect-src 'self' https://world.openproductsfacts.org https://world.openfoodfacts.org; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
+  <meta name="dealshelf-version" content="caa9a2873243">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://m.media-amazon.com https://images-na.ssl-images-amazon.com https://i5.walmartimages.com https://target.scene7.com https://images.openfoodfacts.org https://images.openproductsfacts.org https://images.openbeautyfacts.org; connect-src 'self' https://world.openproductsfacts.org https://world.openfoodfacts.org https://world.openbeautyfacts.org; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DealShelf</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./premium.css">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icons/icon-180.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="DealShelf">
   <meta name="theme-color" content="#0f766e">
+  <script src="./theme-init.js"></script>
 </head>
-<body>
+<body class="no-keepa">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
@@ -23,22 +25,91 @@
         <div><div class="name">DealShelf</div><div class="tagline">Amazon US deal research · private to this phone</div></div>
       </div>
       <nav class="tabs" role="tablist" aria-label="Main">
-        <button role="tab" data-tab="single" class="active">Deal Check</button>
+        <button role="tab" data-tab="home" class="active">Home</button>
+        <button role="tab" data-nav="discover">Discover</button>
+        <button role="tab" data-tab="single">Deal Check</button>
         <button role="tab" data-tab="finder" aria-label="Product Finder"><span class="tab-long">Product </span>Finder</button>
+        <button role="tab" data-nav="scanner">Scanner</button>
+        <button role="tab" data-tab="winners" aria-label="Winning Products">Winning</button>
         <button role="tab" data-tab="buy">Buy List <span id="buyCount" class="count"></span></button>
-        <button role="tab" data-tab="winners" aria-label="Winning Products">Winning<span class="tab-long"> Products</span></button>
+        <button role="tab" data-tab="sources" class="nav-folded" aria-label="Data sources">Data sources</button>
         <button role="tab" data-tab="settings" class="settings-btn">Settings</button>
       </nav>
+      <form id="gSearch" class="gsearch" role="search" autocomplete="off">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input id="gq" type="search" placeholder="Search ASIN, UPC, link, brand…" aria-label="Search products by name, ASIN, UPC, brand or product link" spellcheck="false">
+        <kbd>/</kbd>
+        <div id="gsResults" class="gs-results" role="listbox" hidden></div>
+      </form>
       <div class="top-right">
-        <div id="keepaStatus" class="pill" title="Keepa is optional. Without it, DealShelf uses prices you record by hand.">Checking Keepa…</div>
+        <div id="keepaStatus" class="pill keepa-only" title="Keepa is optional. Without it, DealShelf uses prices you record by hand.">Checking Keepa…</div>
       </div>
     </div>
   </header>
 
   <div id="banner" class="banner" hidden></div>
 
+  <!-- ================= HOME ================= -->
+  <main id="tab-home" class="tab-panel home">
+    <section class="hero" id="hero">
+      <div class="hero-ghost" aria-hidden="true">DEALSHELF</div>
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="dot"></span> Amazon product research · private to this phone</p>
+        <h1 class="hero-title"><span class="ln">Discover smarter.</span> <span class="ln">Source better.</span> <span class="ln">Sell <em>profitably.</em></span></h1>
+        <p class="hero-lede">Discover winning Amazon products, analyze market trends, find reliable suppliers and calculate your real profits — all in one intelligent platform.</p>
+        <div class="hero-cta">
+          <button type="button" class="primary pill-btn" data-go="discover">Discover Products</button>
+          <button type="button" class="text-link" data-go="single">Analyze a Product <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+      <div class="hero-stage" id="heroStage" aria-hidden="true">
+        <div class="stage-glow"></div>
+        <div class="scene" id="heroScene">
+          <div class="box box-a"><div class="f fr"><span class="brandmark">DS</span><span class="lbl">DealShelf</span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"></div><div class="f tp"><i class="tape"></i></div><div class="f bt"></div></div>
+          <div class="box box-b"><div class="f fr"><i class="tape v"></i><span class="code">||| |||| || |</span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"><span class="arrow">↑↑</span></div><div class="f tp"><i class="tape"></i></div><div class="f bt"></div></div>
+          <div class="box box-c"><div class="f fr"><span class="dotlabel"></span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"></div><div class="f tp"></div><div class="f bt"></div></div>
+          <div class="floor-shadow"></div>
+        </div>
+        <div class="float-card fc-chart" data-depth="0.6">
+          <div class="fc-head"><span>Price &amp; rank history</span><span class="fc-tag" id="heroChartTag">builds as you collect</span></div>
+          <svg viewBox="0 0 220 80" class="spark" id="heroSpark"><path class="area" d=""/><path class="line" d=""/></svg>
+        </div>
+        <div id="heroCards"></div>
+      </div>
+      <button type="button" class="scroll-cue" data-scrollto="homeFlow" aria-label="Scroll to learn more"><span></span></button>
+    </section>
+
+    <section class="home-flow" id="homeFlow">
+      <div class="flow-sticky">
+        <p class="eyebrow">How DealShelf works</p>
+        <h2 class="flow-title">From a best seller to a <em>verified</em> deal.</h2>
+        <div class="flow-progress"><i id="flowBar"></i></div>
+      </div>
+      <ol class="flow-steps">
+        <li class="flow-step"><span class="num">01</span><h3>Collect</h3><p>Collect Amazon Best Sellers, Movers &amp; Shakers and product pages from Edge while you browse, or import a CSV / Excel research file.</p><button type="button" class="text-link" data-go="discover">Open Discover →</button></li>
+        <li class="flow-step"><span class="num">02</span><h3>Match</h3><p>Match retailer products to the exact Amazon listing by UPC, brand, model number, title and pack size. Nothing is confirmed until you check it.</p><button type="button" class="text-link" data-go="finder">Open Product Finder →</button></li>
+        <li class="flow-step"><span class="num">03</span><h3>Check</h3><p>Enter your real costs and Amazon’s fees to see profit, ROI, margin and break-even — only when every number is known.</p><button type="button" class="text-link" data-go="single">Open Deal Check →</button></li>
+        <li class="flow-step"><span class="num">04</span><h3>Source</h3><p>Find where to buy, research the brand’s official website and write professional wholesale inquiries — sent only by you.</p><button type="button" class="text-link" data-go="suppliers">Open Suppliers →</button></li>
+      </ol>
+    </section>
+
+    <section class="home-stats">
+      <p class="eyebrow">Your research so far</p>
+      <div class="stats-row" id="homeStats"></div>
+      <p class="small muted stats-note">Counted from what is saved on this phone. Collected and imported products are snapshots, not live data.</p>
+    </section>
+
+    <section class="home-tools">
+      <button type="button" class="tool" data-go="discover"><span class="ti">◎</span><b>Discover</b><span>Products you collected or imported, with source and date.</span></button>
+      <button type="button" class="tool" data-go="scanner"><span class="ti">▥</span><b>Scanner</b><span>Scan a barcode or type a UPC / ASIN to identify a product.</span></button>
+      <button type="button" class="tool" data-go="winners"><span class="ti">★</span><b>Winning Products</b><span>Your researched products, verified deals kept separate.</span></button>
+      <button type="button" class="tool" data-go="buy"><span class="ti">☰</span><b>Buy List</b><span>Purchases, batches and test buys.</span></button>
+      <button type="button" class="tool" data-go="sources"><span class="ti">⇄</span><b>Connections</b><span>Seller API, Edge extension, UPCitemdb and file import.</span></button>
+    </section>
+  </main>
+
   <!-- ================= DEAL CHECK ================= -->
-  <main id="tab-single" class="tab-panel">
+  <main id="tab-single" class="tab-panel" hidden>
     <div class="page-head">
       <div><h1>Deal Check</h1><p>Look up one product, record its prices and see whether it's worth buying.</p></div>
     </div>
@@ -54,15 +125,15 @@
       <div id="phoneScanner" class="scanner" hidden>
         <video id="barcodeVideo" playsinline muted hidden></video>
         <div class="row"><p id="barcodeMessage" class="muted small" role="status"></p><span class="grow"></span><button type="button" id="stopBarcodeScan" hidden>Stop camera</button><button type="button" id="barcodePhotoButton">Take barcode photo</button><input id="barcodePhoto" type="file" accept="image/*" capture="environment" hidden></div>
-        <p class="phone-only small muted">When online, DealShelf sends the barcode number to Open Products Facts and Open Food Facts to look for a name and picture. Your camera photo stays on this phone. Some products are not in these catalogs.</p>
+        <p class="small muted">Scan with the camera, take a barcode photo, use a USB barcode scanner, or type the number in the box above and press Enter. To name the product, DealShelf sends only the barcode number to the free Open Products Facts, Open Food Facts and Open Beauty Facts catalogs (and to UPCitemdb on the computer when it’s on in Settings). The picture from your camera never leaves this device. Many products aren’t in these catalogs.</p>
       </div>
       <div class="lookup-actions" aria-label="Product actions">
         <button type="button" id="wtbBtn" disabled>Where to buy ↓</button>
         <button type="button" id="addBuyBtn" disabled>Add to Buy List</button>
         <button type="button" id="saveBtn" class="ghost" disabled>Save calculation</button>
-        <button type="button" id="refreshBtn" class="ghost" title="Ask Keepa for fresh data now (only when Keepa is connected)" disabled>Refresh from Keepa</button>
+        <button type="button" id="refreshBtn" class="ghost keepa-only" title="Ask Keepa for fresh data now (only when Keepa is connected)" disabled>Refresh from Keepa</button>
       </div>
-      <details class="lookup-help"><summary>How to check a deal without Keepa</summary><p>Open the listing on Amazon, record the price you see, and enter the FBA fee from Amazon’s Revenue Calculator. Starting from Walmart or Target? Right-click the product page → <b>Send product to DealShelf</b>.</p></details>
+      <details class="lookup-help"><summary>How to check a deal</summary><p>Open the listing on Amazon, record the price you see, and enter the FBA fee from Amazon’s Revenue Calculator. Starting from Walmart or Target? Right-click the product page → <b>Send product to DealShelf</b>.</p></details>
     </form>
 
     <section id="verifySection" class="card verify" hidden aria-label="Amazon Verification"></section>
@@ -108,7 +179,7 @@
               <span class="src src-manual" title="Entered or verified by you">Manual</span>
               <span class="src src-csv" title="From a supplier CSV you imported">Imported</span>
               <span class="src src-est" title="Calculated estimate — check it">Estimated</span>
-              <span class="src src-keepa" title="From a connected data source">Keepa</span>
+              <span class="src src-keepa keepa-only" title="From a connected data source">Keepa</span>
               <span class="src src-default" title="Your default from Settings">Default</span>
             </div>
           </div>
@@ -119,14 +190,14 @@
             <label for="sellRef">Amazon selling price</label>
             <div class="row">
               <select id="sellRef">
-                <option value="auto">Latest recorded price (yours, or Keepa if connected)</option>
+                <option value="auto">Latest recorded price</option>
                 <option value="verified">Amazon price you recorded</option>
-                <option value="buyBox">Keepa: Buy Box</option>
-                <option value="amazon">Keepa: Amazon</option>
-                <option value="newLowest">Keepa: Lowest New</option>
-                <option value="newFba">Keepa: Lowest New FBA</option>
-                <option value="newFbm">Keepa: Lowest New FBM (incl. ship)</option>
-                <option value="bb90">Keepa: Buy Box 90-day average</option>
+                <option value="buyBox" class="keepa-only">Keepa: Buy Box</option>
+                <option value="amazon" class="keepa-only">Keepa: Amazon</option>
+                <option value="newLowest" class="keepa-only">Keepa: Lowest New</option>
+                <option value="newFba" class="keepa-only">Keepa: Lowest New FBA</option>
+                <option value="newFbm" class="keepa-only">Keepa: Lowest New FBM (incl. ship)</option>
+                <option value="bb90" class="keepa-only">Keepa: Buy Box 90-day average</option>
                 <option value="manual">What-if price (not saved)</option>
               </select>
               <input id="sellManual" type="number" min="0" step="0.01" placeholder="$ what-if">
@@ -173,7 +244,7 @@
               <select id="feeSource">
                 <option value="manual">Official estimate you entered (Revenue Calculator)</option>
                 <option value="ratecard">Estimated from the 2026 rate card (needs package size)</option>
-                <option value="keepa">Keepa’s fee for this item</option>
+                <option value="keepa" class="keepa-only">Keepa’s fee for this item</option>
               </select>
               <input id="feeManual" type="number" min="0" step="0.01" placeholder="$ fee">
             </div>
@@ -258,7 +329,7 @@
   <!-- ================= PRODUCT FINDER ================= -->
   <main id="tab-finder" class="tab-panel" hidden>
     <div class="page-head">
-      <div><h1>Product Finder</h1><p>Your supplier lists, retailer products and saved checks, ranked by verified profit.</p></div>
+      <div><h1>Product Finder</h1><p>Your supplier lists, retailer products and saved checks, ranked by verified profit. Each product’s <b>highlighted button</b> is its next step.</p></div>
     </div>
     <div class="subtabs" role="tablist" aria-label="Product Finder">
       <button role="tab" data-sub="find" class="active">Ranked products</button>
@@ -288,7 +359,7 @@
             <div><label for="fsrc">Store / supplier</label><select id="fsrc"><option value="">All stores &amp; suppliers</option></select></div>
             <div><label for="fmatch">Amazon match</label><select id="fmatch"><option value="">Any status</option><option value="confirmed">Confirmed</option><option value="review">Needs review</option><option value="notfound">Not found</option><option value="notmatch">Not a match</option></select></div>
             <div><label for="ffresh">Price freshness</label><select id="ffresh"><option value="">Any age</option><option value="fresh">Both prices recent</option><option value="stale">Needs recheck</option></select></div>
-            <div><label for="fpsrc">Amazon price from</label><select id="fpsrc"><option value="">Any source</option><option value="manual">Checked by me</option><option value="keepa">A provider (Keepa)</option><option value="csv">Supplier list</option><option value="none">No Amazon price</option></select></div>
+            <div><label for="fpsrc">Amazon price from</label><select id="fpsrc"><option value="">Any source</option><option value="manual">Checked by me</option><option value="keepa">A connected data source</option><option value="csv">Supplier list</option><option value="none">No Amazon price</option></select></div>
             <div class="checks">
               <label class="check"><input type="checkbox" id="fhasPrice"> Only with an Amazon price</label>
               <label class="check"><input type="checkbox" id="fmeets"> Meets my target</label>
@@ -301,7 +372,7 @@
             <button type="button" id="finderReset" class="ghost">Clear filters</button>
             <button type="button" id="finderKeepa" hidden>Look up missing on Keepa</button>
             <button type="button" id="finderExport">Export CSV</button>
-            <button type="button" id="scanOpen">Scan Supplier List</button>
+            <button type="button" id="scanOpen" hidden>Scan Supplier List</button>
           </div>
         </div>
       </div>
@@ -356,7 +427,7 @@
             <label for="scanShow" class="inline-label">Show</label>
             <select id="scanShow">
               <option value="all">All rows</option>
-              <option value="ready">Ready deals (no flags)</option>
+              <option value="ready">Verified deals (no flags)</option>
               <option value="review">Review queue (any flag)</option>
               <option value="price">Missing Amazon price</option>
               <option value="fee">Missing FBA fee</option>
@@ -415,8 +486,8 @@
   <!-- ================= BUY LIST ================= -->
   <main id="tab-buy" class="tab-panel" hidden>
     <div class="page-head">
-      <div><h1>Buy List</h1><p>Before ordering: update both prices, recalculate and tick the checklist. <b>Ready to buy</b> needs all checks ticked.</p></div>
-      <div class="row"><button id="buyExport">Export CSV</button><button id="buyOrder" class="primary" disabled>Preview order</button></div>
+      <div><h1>Buy List</h1><p>Check each deal (prices, checklist, selling eligibility), set it to <b>Ready to buy</b>, then tick <b>Select for order</b> on deals from one supplier and click <b>Preview order</b>.</p></div>
+      <div class="row"><button id="buyExport" class="ghost">Export CSV</button><button id="buyOrder" class="primary" disabled>Preview order</button></div>
     </div>
     <div class="card toolbar-card">
       <div class="toolbar">
@@ -437,7 +508,7 @@
     <section id="tbCard" class="section-block">
       <div class="section-head split">
         <div><h2>Test Buy Tracker</h2><p class="muted">Record what a small test order really earned (paid, sold, fees, refunds), then decide: Reorder, Watch or Skip.</p></div>
-        <div class="row"><span id="tbSummary" class="muted small"></span><button type="button" id="tbNew" class="primary">New test buy</button></div>
+        <div class="row"><span id="tbSummary" class="muted small"></span><button type="button" id="tbNew">New test buy</button></div>
       </div>
     </section>
     <div id="tbItems"></div>
@@ -445,53 +516,195 @@
 
   <!-- ================= SETTINGS ================= -->
   <main id="tab-winners" class="tab-panel" hidden>
+    <nav class="win-views" role="tablist" aria-label="Winning Products views">
+      <button type="button" role="tab" data-wview="discover">Discover Winning Products</button>
+      <button type="button" role="tab" data-wview="research" class="active">My Research</button>
+      <button type="button" role="tab" data-wview="suppliers">Suppliers</button>
+    </nav>
+    <div id="winDiscover" hidden>
+      <section class="card">
+        <div class="card-head"><div>
+          <h2>Discover Winning Products</h2>
+          <p class="muted small">Real Amazon products from pages you collect in Edge, research files you import, or a connected data source. Every value shows where it came from and when it was collected. Nothing is filled in by guesswork: a value the source didn’t give stays “not shown”.</p>
+        </div></div>
+        <div id="dAuto" class="disc-auto">
+          <div class="disc-auto-row">
+            <label>Data source<select id="dSrc"></select></label>
+            <label>Category<select id="dAutoCat"></select></label>
+            <button type="button" id="dGet" class="primary">Get best sellers</button>
+            <button type="button" id="dRefresh" class="ghost" title="Fetch the list again from the data source">Refresh products</button>
+            <button type="button" id="dMore" class="ghost" hidden>Load more</button>
+          </div>
+          <form id="dSearchForm" class="disc-auto-row">
+            <label class="grow">Find on Amazon<input id="dFind" type="search" placeholder="Product name, brand, UPC/EAN or ASIN" autocomplete="off"></label>
+            <label>Search by<select id="dFindKind"><option value="auto">Detect automatically</option><option value="keyword">Product name</option><option value="brand">Brand</option><option value="upc">UPC / EAN</option><option value="asin">ASIN</option></select></label>
+            <button type="submit" class="primary" id="dFindBtn">Search</button>
+            <button type="button" id="dFindMore" class="ghost" hidden>More results</button>
+          </form>
+          <div id="dAutoMsg" class="small" aria-live="polite"></div>
+        </div>
+        <div id="dCapture" class="disc-capture">
+          <div class="disc-capture-head"><b>Collect Amazon pages while you browse</b> <span class="muted small">free · Edge extension 1.5.0</span>
+            <button type="button" id="dPull" class="ghost small">Check for collected pages</button></div>
+          <p class="small muted">On an Amazon Best Sellers, Movers &amp; Shakers, New Releases, search results or product page, right-click and choose <b>Collect this Amazon list (stay on this page)</b> or <b>Collect this Amazon product</b>, or click the DealShelf icon in Edge’s toolbar → <b>Collect this page</b>. You keep browsing; the products appear here with the page they came from and when you collected them. Page 1 of a Best Sellers list has the top 50, page 2 has 51–100. Collected and imported products are <b>snapshots</b> from that moment, not live data.</p>
+          <div id="dCats" class="chip-links"></div>
+          <div id="dPullMsg" class="small" aria-live="polite"></div>
+        </div>
+        <details id="dImport" class="disc-import">
+          <summary><b>Import a product research file</b> <span class="muted small">CSV or Excel (.xlsx) — Helium 10, Jungle Scout or your own sheet</span></summary>
+          <div class="disc-auto-row">
+            <label class="grow">File<input id="dImpFile" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv"></label>
+            <label id="dImpSheetL" hidden>Sheet<select id="dImpSheet"></select></label>
+            <label>Source name<input id="dImpSrc" placeholder="e.g. Helium 10 Black Box"></label>
+            <label>Data collected on<input id="dImpDate" type="date"></label>
+          </div>
+          <p class="small muted">Only values in the file are used. Rows need an ASIN (or an Amazon product link). Sales figures from other tools are shown as <b>their estimate</b>, never as Amazon’s numbers. Nothing is imported until you click Import.</p>
+          <div id="dImpBody"></div>
+        </details>
+        <div class="win-filters">
+          <label>Filter<input id="dq" type="search" placeholder="Name, brand, UPC, ASIN, category"></label>
+          <label>Category<select id="dcat"><option value="">All categories</option></select></label>
+          <label>Brand<select id="dbrand"><option value="">All brands</option></select></label>
+          <label>Origin<select id="dorigin"><option value="">All</option><option value="capture">Collected from Amazon pages</option><option value="import">Imported files</option><option value="api">Data source API</option></select></label>
+          <label>List<select id="dlist"><option value="">All lists</option><option value="bestsellers">Best Sellers</option><option value="movers">Movers &amp; Shakers</option><option value="new">New Releases</option><option value="search">Search results</option><option value="product">Product pages</option><option value="import">Imported files</option></select></label>
+          <label>Sales indicator<select id="dsales">
+            <option value="">Any</option><option value="list">On a Best Sellers list</option><option value="bought">Shows “bought in past month”</option><option value="strong">Strong demand (1,000+ bought in past month)</option><option value="fewsellers">Lower competition (3 or fewer sellers shown)</option><option value="profitable">Profitable in your research</option>
+          </select></label>
+          <label>Collected<select id="dage"><option value="">Any time</option><option value="7">This week</option><option value="30">This month</option><option value="365">This year</option></select></label>
+          <label>Price $<input id="dmin" type="number" min="0" step="1" placeholder="min" style="width:70px"></label>
+          <label>to $<input id="dmax" type="number" min="0" step="1" placeholder="max" style="width:70px"></label>
+          <label>Min rating<input id="drating" type="number" min="0" max="5" step="0.1" style="width:64px"></label>
+          <label>Min ratings<input id="dreviews" type="number" min="0" step="100" style="width:84px"></label>
+          <label>Sort<select id="dsort"><option value="rank">Best Sellers rank</option><option value="bought">Bought in past month</option><option value="reviews">Most ratings</option><option value="priceLow">Lowest price</option><option value="newest">Recently collected</option></select></label>
+          <button type="button" id="dReset" class="ghost">Reset filters</button>
+        </div>
+        <div class="disc-bar"><div id="dShown" class="small muted" aria-live="polite"></div>
+          <div class="seg view-toggle" role="group" aria-label="Show as"><button type="button" data-dmode="grid" class="active">Grid</button><button type="button" data-dmode="table">Table</button></div></div>
+        <p class="small pd-explain">A <b>best seller</b> is popular on Amazon — it is not a buying decision. A <b>resale opportunity</b> also needs a supplier price, Amazon’s fees, profit, permission to sell the brand and room among other sellers. Open <b>Details</b> to find where to buy it and who the brand is.</p>
+      </section>
+      <div id="dBody"></div>
+    </div>
+    <div id="winSuppliers" hidden>
+      <section class="card">
+        <div class="card-head"><div><h2>Your business</h2><p class="muted small">Used to sign wholesale inquiries. Saved on this computer only.</p></div><span id="bizSaved" class="small pos"></span></div>
+        <form id="bizForm" class="sup-grid">
+          <label>Business name<input id="bizName" value="AAvender"></label>
+          <label>Your name<input id="biz_contact"></label>
+          <label>Business email<input id="biz_email" type="email"></label>
+          <label>Phone<input id="biz_phone"></label>
+          <label>Website / Amazon storefront<input id="biz_website"></label>
+          <label>Business address<input id="biz_address"></label>
+          <label>In business since<input id="biz_since" placeholder="e.g. 2024"></label>
+          <label>Resale certificate / tax note<input id="biz_taxNote" placeholder="e.g. We hold a valid resale certificate"></label>
+        </form>
+      </section>
+      <section class="card">
+        <div class="card-head"><div><h2>Supplier directory <span id="supCount" class="count"></span></h2>
+          <p class="muted small">Brands, manufacturers and distributors you research or contact, with replies, wholesale applications, MOQ, quotes and whether they allow Amazon resale.</p></div>
+          <button type="button" id="supAdd" class="primary">Add supplier</button></div>
+        <label class="small">Search<input id="supQ" type="search" placeholder="Supplier, product, notes"></label>
+        <div id="supBody"></div>
+      </section>
+    </div>
+    <div id="winResearch">
     <section class="card">
       <div class="card-head">
         <div>
-          <h2>Winning Products</h2>
-          <p class="muted small">Your products ranked by verified profit, ROI, demand, competition, price stability, stock and how complete the data is. Only products with a confirmed Amazon match and every number recorded get a score.</p>
+          <h2>My Research</h2>
+          <p class="muted small">Every product saved in DealShelf: scans, supplier lists, retailer products from the extension, checked Amazon products, saved calculations, the Buy List and test buys. Verified deals are ranked; everything else is listed with its next step. Click a product to open it. DealShelf doesn’t search Amazon for new products by itself.</p>
         </div>
         <button type="button" id="winRefresh" class="ghost">Recalculate</button>
       </div>
-      <div id="winSources" class="small"></div>
+      <div id="winCounts" class="win-counts"></div>
       <div class="win-filters" id="winFilters">
-        <label>Search<input id="wq" type="search" placeholder="Title, brand, ASIN, UPC"></label>
-        <label>Show<select id="wshow">
-          <option value="ranked">All scored products</option>
-          <option value="recommended">Recommended only</option>
-          <option value="all">Also products without enough data</option>
+        <label>Search<input id="wq" type="search" placeholder="Name, ASIN, UPC, store"></label>
+        <label>Source<select id="wsrc"><option value="">All sources</option></select></label>
+        <label>Status<select id="wstatus">
+          <option value="">All products</option>
+          <option value="work">Candidates needing work</option>
+          <option value="verified">Verified deals</option>
+          <option value="profitable">Profitable verified deals</option>
+          <option value="unprofitable">Unprofitable verified deals</option>
+          <option value="ready">Ready to buy</option>
         </select></label>
-        <label>Min score<input id="wscore" type="number" min="0" max="100" step="5" style="width:80px"></label>
-        <label>Min profit $<input id="wprofit" type="number" min="0" step="0.5" style="width:90px"></label>
-        <label>Min ROI %<input id="wroi" type="number" min="0" step="5" style="width:80px"></label>
-        <label>Category<select id="wcat"><option value="">All</option></select></label>
-        <label>Store / supplier<select id="wsrc"><option value="">All</option></select></label>
-        <label>Sort by<select id="wsort">
-          <option value="score">Score</option><option value="profit">Profit per unit</option><option value="roi">ROI</option><option value="demand">Demand</option><option value="total">Profit × monthly sales</option>
+        <label>Category<select id="wcat"><option value="">All categories</option></select></label>
+        <label>Missing<select id="wmissing">
+          <option value="">Anything</option>
+          <option value="any">Missing any information</option>
+          <option value="Product name">Product name</option>
+          <option value="Amazon listing">Amazon listing</option>
+          <option value="Confirmed match">Confirmed match</option>
+          <option value="Pack">Pack size check</option>
+          <option value="Purchase cost">Purchase cost</option>
+          <option value="Amazon price">Amazon price</option>
+          <option value="Amazon fees">Amazon fees</option>
         </select></label>
-        <label class="check"><input type="checkbox" id="wdemand"> Only with demand evidence</label>
-        <label class="check"><input type="checkbox" id="wnoflags"> Hide products with review flags</label>
+        <label>Max cost $<input id="wcost" type="number" min="0" step="0.5" style="width:84px"></label>
+        <label>Min profit $<input id="wprofit" type="number" step="0.5" style="width:84px"></label>
+        <label>Min ROI %<input id="wroi" type="number" step="5" style="width:76px"></label>
+        <label>Min margin %<input id="wmargin" type="number" step="5" style="width:76px"></label>
+        <label>Sort verified by<select id="wsort">
+          <option value="profit">Net profit</option><option value="roi">ROI</option><option value="margin">Margin</option><option value="score">Winning score</option><option value="updated">Recently updated</option>
+        </select></label>
+        <button type="button" id="winReset" class="ghost">Reset filters</button>
       </div>
-      <div id="winSummary" class="small"></div>
+      <div id="winShown" class="small muted" aria-live="polite"></div>
     </section>
-    <div id="winList" class="win-list"></div>
+    <div id="winBody" class="win-body-list"></div>
     <section class="card" id="winHow">
       <details>
-        <summary><b>How the score works</b></summary>
+        <summary><b>How verification and the score work</b></summary>
         <ul class="small">
-          <li><b>Profit</b> up to 25 points (full at twice your profit target) · <b>ROI</b> up to 20 (full at twice your ROI target).</li>
-          <li><b>Demand</b> up to 20: Amazon’s “bought in past month” figure, or sales-rank drops, from Keepa. Without that data demand scores 0 and the product can’t be “Recommended”.</li>
-          <li><b>Competition</b> up to 10: fewer new-offer sellers score higher (Keepa). <b>Price stability</b> up to 10: Keepa’s 90-day low/high, or at least 3 Amazon prices you recorded.</li>
-          <li><b>Stock</b> up to 5: from the supplier list, the retailer page, or what you entered. <b>Data completeness</b> up to 10.</li>
-          <li>Anything not recorded scores 0 and is listed under the product, so missing data never helps a product rank higher. DealShelf never guesses sales from a title or barcode.</li>
+          <li><b>Verified deal</b> = you confirmed the Amazon listing, the pack counts are checked, and the Amazon price, your purchase cost and the Amazon fee are recorded. Only verified deals get a score; everything else is a candidate with its next step.</li>
+          <li><b>Score out of 100</b>: net profit 25 (full at twice your profit target) · ROI 20 (full at twice your ROI target) · margin 10 (full at 30%) · fresh prices 10 · supplier stock 5 · demand 15 · competition 10 · price stability 5.</li>
+          <li>Demand, competition and price history count only when real data exists (Keepa, or prices you recorded). Anything unknown scores 0 and is listed as unknown under “Why”, so missing data never helps a product rank higher. DealShelf never guesses sales, rankings or competition.</li>
+          <li><b>Ready to buy</b> only when the deal is profitable and meets your targets, prices are fresh, you checked selling eligibility in Seller Central, and its Buy List checks are done.</li>
+          <li>Unprofitable verified deals stay listed and marked so you don’t buy them by mistake.</li>
         </ul>
+      </details>
+    </section>
+    </div>
+  </main>
+
+  <main id="tab-sources" class="tab-panel" hidden>
+    <nav class="seg-nav" aria-label="Settings sections"><button type="button" data-tab-go="settings">Preferences</button><button type="button" data-tab-go="sources" class="active">Connections</button></nav>
+    <div class="page-head">
+      <div><h1>Data sources and integrations</h1><p>Every place DealShelf gets information from, what it costs, what it needs, and whether it is working. None of the paid ones is required: DealShelf works without them, it just knows less.</p></div>
+      <button type="button" id="srcReload" class="ghost">Refresh status</button>
+    </div>
+    <div id="srcBody"></div>
+    <section class="card" id="spapiCard">
+      <h3>Connect Amazon Selling Partner API <span class="muted small">(free with a Professional seller account)</span></h3>
+      <ol class="small">
+        <li>In Seller Central open <b>Apps and Services → Develop apps</b> and register as a private developer (Amazon reviews this; it is free).</li>
+        <li>Add a new app client (type: SP-API) with the <b>Product Listing</b> role (catalog search, ranks, pictures) and the <b>Pricing</b> role (Buy Box price and number of offers).</li>
+        <li>Click <b>Authorize</b> next to the app to get a refresh token (starts with <code>Atzr|</code>). Copy the client ID and client secret from <b>View</b> under LWA credentials.</li>
+        <li>Paste the three values below. DealShelf tests them with Amazon before saving them in <code>.env</code> on this computer. They are never shown in the browser again.</li>
+      </ol>
+      <form id="spapiForm" class="sup-grid" autocomplete="off">
+        <label>LWA client ID<input id="spId" autocomplete="off" spellcheck="false" placeholder="amzn1.application-oa2-client.…"></label>
+        <label>LWA client secret<input id="spSecret" type="password" autocomplete="off" spellcheck="false"></label>
+        <label>Refresh token<input id="spToken" type="password" autocomplete="off" spellcheck="false" placeholder="Atzr|…"></label>
+        <div class="row-acts"><button type="submit" class="primary">Test and save</button><button type="button" id="spClear" class="ghost">Remove SP-API credentials</button></div>
+      </form>
+      <div id="spMsg" class="small" aria-live="polite"></div>
+      <details class="small sp-denied"><summary><b>Your developer registration was denied?</b> How to fix it and resubmit</summary>
+        <ol>
+          <li><b>Read Amazon’s reason first.</b> Seller Central → Apps and Services → Develop Apps (or the Solution Provider Portal) → open the registration status. Amazon’s documentation says a denial comes with a link to “the questions and controls that were missed”. Note each one: only those apply to you. DealShelf can’t see this reason.</li>
+          <li><b>Check the basics.</b> A Professional selling plan in good standing; data access “Private Developer”; only the <b>Product Listing</b> and <b>Pricing</b> roles (no restricted roles with customer data, which DealShelf doesn’t need); business details that match Seller Central.</li>
+          <li><b>Describe the use case truthfully</b>: a private tool used only by your business to search the catalog and read competitive prices for your own sourcing, running on one computer, with no orders or customer data, sharing nothing.</li>
+          <li><b>Answer every security control truthfully.</b> What DealShelf really does: runs only on this PC (127.0.0.1), calls Amazon over HTTPS, keeps data and credentials in files on this PC. What it does <i>not</i> do: encrypt <code>.env</code> (turn on Windows BitLocker for encryption at rest), control who uses the PC (use a Windows password and Seller Central two-step verification), or keep a written incident-response or retention plan (write one). Put a control in place before answering “yes”.</li>
+          <li><b>Resubmit</b> the developer profile with each missed item fixed. Amazon says reviews for standard roles typically take one to two weeks, and you must answer any questions within five days.</li>
+        </ol>
+        <p class="muted">The full guide is in <code>docs\SPAPI-REGISTRATION.md</code> in the DealShelf folder. Never give Amazon an answer that isn’t true; until approval, use Edge page collection and file imports.</p>
       </details>
     </section>
   </main>
 
   <main id="tab-settings" class="tab-panel" hidden>
+    <nav class="seg-nav" aria-label="Settings sections"><button type="button" data-tab-go="settings" class="active">Preferences</button><button type="button" data-tab-go="sources">Connections</button></nav>
     <div class="page-head">
-      <div><h1>Settings</h1><p>Targets, default costs and data sources. Saved on this computer and applied everywhere.</p></div>
+      <div><h1>Settings</h1><p>Your targets and default costs. <b>Changes save as you type</b> and apply everywhere. Keep a backup file of your data (right).</p></div>
     </div>
     <div class="grid2 settings-grid">
       <section class="col">
@@ -523,7 +736,7 @@
           </div>
         </div>
         <div class="card">
-          <h3>Fee estimates</h3>
+          <h3>Fee estimates <span class="muted small">(used only when you haven’t entered the fee)</span></h3>
           <label class="check"><input type="checkbox" id="setFuel"> Add 3.5% fuel &amp; logistics surcharge to rate-card estimates (since Apr 17 2026)</label>
           <div class="field">
             <label for="setPeak">Holiday peak add-on (Oct 15 – Jan 14, ≈ $0.32/unit average)</label>
@@ -531,15 +744,15 @@
           </div>
           <p class="hint" id="rateCardInfo"></p>
         </div>
-        <div class="card laptop-only" id="webCard">
-          <h3>Use DealShelf from your browser</h3>
-          <p class="row"><a id="bookmarklet" class="btn primary" href="#">Send to DealShelf</a> <span class="muted small">Drag this to your bookmarks bar, then click it on any Amazon product page.</span></p>
+        <details class="card laptop-only more-card" id="webCard">
+          <summary><h3>Use DealShelf from your browser</h3> <span class="muted small">bookmark button, shortcuts, install as an app</span></summary>
+          <p class="row"><a id="bookmarklet" class="btn" href="#">Send to DealShelf</a> <span class="muted small">Drag this to your bookmarks bar, then click it on any Amazon product page.</span></p>
           <ul class="tips">
             <li><b>Paste anywhere:</b> on Deal Check, press Ctrl+V with an Amazon link copied. Press <b>/</b> to jump to the search box.</li>
             <li><b>Link straight to a product:</b> <code id="deepLinkEx"></code></li>
             <li><b>Install as an app:</b> Edge or Chrome menu → <i>Apps</i> → <i>Install DealShelf</i>. Start <code>start-dashboard.cmd</code> first.</li>
           </ul>
-        </div>
+        </details>
       </section>
       <section class="col">
         <div class="card" id="dataCard">
@@ -564,18 +777,21 @@
             <li>Opening <b>amzn.to / a.co</b> short links. Paste the full amazon.com address.</li>
           </ul>
         </div>
-        <div class="card laptop-only">
-          <h3>Keepa API key <span class="muted small">(optional)</span></h3>
+        <h2 class="settings-group laptop-only">Optional connections</h2>
+        <details class="card laptop-only keepa-settings" id="keepaSettings">
+          <summary><b>Keepa</b> <span class="muted small">(paid, not used — hidden everywhere else until a key is saved)</span></summary>
+        <div>
+          <h3>Keepa API key <span class="muted small">(optional, paid)</span></h3>
           <p class="muted small">Saved to <code>.env</code> on this computer and used only by the local server. It is never sent to this page.</p>
           <div id="keyState" class="meta"></div>
           <form id="keyForm" class="row">
             <input id="keyInput" type="password" placeholder="Paste your Keepa API key" autocomplete="off" spellcheck="false" class="grow-input">
-            <button class="primary" type="submit">Test &amp; save</button>
+            <button type="submit">Test &amp; save</button>
             <button type="button" id="keyRemove" class="ghost">Remove</button>
           </form>
           <p class="hint">Needs a paid Keepa API plan (keepa.com → API). DealShelf works fully without it.</p>
         </div>
-        <div class="card laptop-only">
+        <div>
           <h3>Keepa lookups</h3>
           <label class="check"><input type="checkbox" id="setBuybox"> Include Buy Box price &amp; history (≈2 extra tokens per product)</label>
           <div class="field">
@@ -583,6 +799,7 @@
             <select id="setDays"><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option></select>
           </div>
         </div>
+        </details>
         <div class="card laptop-only" id="upcDbCard">
           <h3>Retailer lookup <span class="src src-upcitemdb">UPCitemdb</span> <span class="muted small">(free, optional)</span></h3>
           <label class="check"><input type="checkbox" id="setUpcDb"> Use the free UPCitemdb lookup in Find Where to Buy</label>
@@ -736,9 +953,33 @@
   <script src="./product-lookup.js"></script>
   <script src="./verify.js"></script>
   <script src="./buylist.js"></script>
+  <dialog id="prodDialog" class="pd-dialog" aria-label="Product details">
+    <div class="pd-head"><b>Product details</b><button type="button" class="ghost" data-pdclose>Close</button></div>
+    <div id="pdBody"></div>
+  </dialog>
+  <dialog id="supEditDialog" class="pd-dialog" aria-label="Supplier">
+    <div class="pd-head"><b>Supplier</b><button type="button" class="ghost" data-supclose>Close</button></div>
+    <div id="supEditBody"></div>
+    <div class="pd-foot"><button type="button" class="primary" id="supSave">Save supplier</button><button type="button" class="ghost danger" id="supDelete">Delete</button></div>
+  </dialog>
+  <dialog id="mailDialog" class="pd-dialog" aria-label="Wholesale inquiry">
+    <div class="pd-head"><b>Wholesale inquiry — edit before sending</b><button type="button" class="ghost" data-mailclose>Close</button></div>
+    <p id="mailNote" class="small"></p>
+    <label class="block">To<input id="mailTo" type="email" placeholder="Brand’s wholesale or sales email"></label>
+    <label class="block">Subject<input id="mailSubject"></label>
+    <label class="block">Message<textarea id="mailBody" rows="18"></textarea></label>
+    <div class="pd-foot"><button type="button" class="primary" id="mailCopy">Copy text</button><button type="button" class="ghost" id="mailOpen">Open in my email app</button><button type="button" class="ghost" id="mailMark">I sent it — mark as contacted</button></div>
+    <p class="small muted">DealShelf never sends email. “Open in my email app” puts this draft in your own email program; you review it and press Send there.</p>
+  </dialog>
   <script src="./winners.js"></script>
+  <script src="./discover.js"></script>
+  <script src="./datasources.js"></script>
+  <script src="./product-detail.js"></script>
+  <script src="./suppliers.js"></script>
   <script src="./barcode-decode.js"></script>
   <script src="./barcode.js"></script>
   <script src="./backup.js"></script>
+  <script src="./motion.js"></script>
+  <script src="./home.js"></script>
 </body>
 </html>

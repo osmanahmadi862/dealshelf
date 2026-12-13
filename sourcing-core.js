@@ -358,7 +358,7 @@
       }
     }
     const m = product.manualAmazonPrice;
-    const manual = m && m.value > 0 ? { value: m.value, source: 'manual', label: 'Amazon price you verified', checkedAt: m.checkedAt } : null;
+    const manual = m && m.value > 0 ? { value: m.value, source: 'manual', label: 'Amazon price you verified', checkedAt: m.checkedAt, note: m.note || null } : null;
     if (keepa && manual) {
       const newer = (manual.checkedAt || '') >= (keepa.checkedAt || '') ? manual : keepa;
       return Object.assign({}, newer, { other: newer === manual ? keepa : manual });
@@ -605,7 +605,7 @@
     };
   }
   // Pictures are shown only from Amazon's and Walmart's image servers (the page's privacy rules block others).
-  const IMAGE_HOSTS = ['m.media-amazon.com', 'images-na.ssl-images-amazon.com', 'i5.walmartimages.com', 'target.scene7.com', 'images.openfoodfacts.org', 'images.openproductsfacts.org'];
+  const IMAGE_HOSTS = ['m.media-amazon.com', 'images-na.ssl-images-amazon.com', 'i5.walmartimages.com', 'target.scene7.com', 'images.thdstatic.com', 'pisces.bbystatic.com', 'i.ebayimg.com', 'mobileimages.lowes.com', 'images.openfoodfacts.org', 'images.openproductsfacts.org', 'images.openbeautyfacts.org'];
   function safeImage(raw) {
     if (!raw) return null;
     try {
@@ -686,6 +686,9 @@
       estForSold: estProfitPerUnit != null ? estProfitPerUnit * netSold : null,
       diffPerUnit: estProfitPerUnit != null && netSold ? actualProfit / netSold - estProfitPerUnit : null,
       daysToSell, daysSoFar, estDaysLeft, lastSale,
+      // Without the quantity and total cost, the cost of what sold is unknown: no profit is shown.
+      missingCost: !(qty > 0) || !(+batch.totalCost > 0),
+      oversold: qty > 0 && netSold > qty,
     };
   }
 
@@ -738,23 +741,29 @@
       size: sstr(d.size, 60), color: sstr(d.color, 60), variant: sstr(d.variant, 120),
       packCount: sint(d.packCount, 500) || null, upc: [12, 13, 14].includes(digits.length) ? digits : null,
       category: sstr(d.category, 120), price: smoney(d.price), availability: sstr(d.availability, 80),
-      readAt: siso(d.readAt) || new Date().toISOString(),
+      rating: srating(d.rating), reviews: sint(d.reviews, 1e8),
+      bsr: Array.isArray(d.bsr) ? d.bsr.filter((b) => b && sint(b.rank, 1e8) && sstr(b.category, 80)).slice(0, 5).map((b) => ({ rank: sint(b.rank, 1e8), category: sstr(b.category, 80) })) : parseBsr(d.bsrText),
+      bought: sint(d.bought, 1e8) || parseBought(d.boughtText),
+      readAt: siso(d.readAt) || new Date().toISOString(), readError: sstr(d.readError, 200),
     };
   }
 
   const AMZ_SEARCH = 'https://www.amazon.com/s?k=';
   // The three Amazon searches, in matching order. A search only opens Amazon's results: it never proves a match.
-  function amazonSearches(r) {
+  //   o.titleFirst: put the exact-title search first (a scanned item whose name was found).
+  function amazonSearches(r, o = {}) {
     r = r || {};
     const code = retailCode(r);
     const titleQ = r.title ? r.title.slice(0, 200) : null;
+    const brandIn = r.brand && titleQ && titleQ.toLowerCase().includes(String(r.brand).toLowerCase());
+    const nameBrandQ = titleQ && r.brand && !brandIn ? (r.brand + ' ' + titleQ).slice(0, 200) : null;
     const parts = [r.brand, r.model, r.size, r.color, r.packCount > 1 ? r.packCount + ' pack' : null].filter(Boolean);
     const detailQ = parts.length >= 2 ? parts.join(' ') : null;
-    return [
-      { key: 'upc', label: 'Search Amazon by UPC', q: code, url: code ? AMZ_SEARCH + encodeURIComponent(code) : null, why: code ? null : 'UPC unavailable — enter it first' },
-      { key: 'title', label: 'Search Amazon by exact title', q: titleQ, url: titleQ ? AMZ_SEARCH + encodeURIComponent(titleQ) : null, why: titleQ ? null : 'No product title' },
-      { key: 'details', label: 'Search Amazon by brand, model, size, color and pack', q: detailQ, url: detailQ ? AMZ_SEARCH + encodeURIComponent(detailQ) : null, why: detailQ ? null : 'Needs at least two of brand, model, size, color, pack' },
-    ];
+    const upc = { key: 'upc', label: 'Search Amazon by UPC', q: code, url: code ? AMZ_SEARCH + encodeURIComponent(code) : null, why: code ? null : 'UPC unavailable — enter it first' };
+    const title = { key: 'title', label: 'Search Amazon by exact title', q: titleQ, url: titleQ ? AMZ_SEARCH + encodeURIComponent(titleQ) : null, why: titleQ ? null : 'No product name' };
+    const nameBrand = nameBrandQ ? [{ key: 'namebrand', label: 'Search Amazon by brand and name', q: nameBrandQ, url: AMZ_SEARCH + encodeURIComponent(nameBrandQ), why: null }] : [];
+    const details = { key: 'details', label: 'Search Amazon by brand, model, size, color and pack', q: detailQ, url: detailQ ? AMZ_SEARCH + encodeURIComponent(detailQ) : null, why: detailQ ? null : 'Needs at least two of brand, model, size, color, pack' };
+    return o.titleFirst && titleQ ? [title, ...nameBrand, upc, details] : [upc, title, ...nameBrand, details];
   }
 
   const normModel = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -777,19 +786,30 @@
       if (normModel(r.model) === normModel(a.model)) { agree.push('Same model number'); if (!basis && brandOk) basis = 'Brand + model'; } else conflicts.push(`Model differs (${r.model} / ${a.model})`);
     }
     const rs = r.size || parseSize(r.title); const as = a.size || parseSize(a.title);
-    if (rs && as) { if (sizesDiffer(rs, as)) conflicts.push(`Size differs (${rs} / ${as})`); else if (sizeKey(rs) && sizeKey(as)) agree.push('Same size'); } else unknown.push('Size');
+    if (rs && as) { const kr = sizeKey(rs); const ka = sizeKey(as); if (sizesDiffer(rs, as)) conflicts.push(`Size differs (${rs} / ${as})`); else if (kr && ka && kr.u === ka.u) agree.push('Same size'); else unknown.push('Size (different units)'); } else unknown.push('Size');
     if (r.color && a.color) { if (variantsDiffer(r.color, a.color)) conflicts.push(`Color differs (${r.color} / ${a.color})`); else agree.push('Same color'); }
     if (r.variant && a.variant) { if (variantsDiffer(r.variant, a.variant)) conflicts.push(`Variant differs (${r.variant} / ${a.variant})`); else agree.push('Same variant'); }
     const rp = r.packCount || parsePack(r.title); const ap = a.packCount || parsePack(a.title);
     if (rp && ap) { if (rp !== ap) conflicts.push(`Pack count differs (retailer ${rp}, Amazon ${ap})`); else agree.push('Same pack count'); } else unknown.push('Pack count');
     const sim = r.title && a.title ? similarity(r.title, a.title) : null;
+    const normTitle = (t) => String(t || '').toLowerCase().replace(/&amp;/g, '&').replace(/[^a-z0-9]+/g, ' ').trim();
+    const exactTitle = r.title && a.title && normTitle(r.title).length >= 8 && normTitle(r.title) === normTitle(a.title);
+    if (exactTitle) agree.push('Exact same title');
+    // A model number from one side printed in the other side's title (only when no model was given on that side).
+    const mr = normModel(r.model); const ma = normModel(a.model);
+    const modelInTitle = (mr.length >= 4 && /\d/.test(mr) && !a.model && normModel(a.title).includes(mr)) || (ma.length >= 4 && /\d/.test(ma) && !r.model && normModel(r.title).includes(ma));
+    if (modelInTitle) agree.push('Model number appears in the title');
+    if (!basis && modelInTitle && brandOk && !conflicts.length) basis = 'Brand + model in title';
+    if (!basis && exactTitle && !conflicts.length) basis = 'Exact title';
     if (!basis && sim != null && sim >= 0.5 && !conflicts.length) basis = 'Title + details';
+    if (!basis && !conflicts.length && brandOk && agree.includes('Same size') && agree.includes('Same pack count')) basis = 'Brand + size + pack';
     let level;
     if (conflicts.some((c) => /UPC|Brand/.test(c))) level = 'Low';
     else if (basis === 'UPC' && !conflicts.length) level = 'High';
     else if (basis === 'Brand + model' && !conflicts.length) level = 'High';
     else if (basis === 'UPC' || basis === 'Brand + model') level = 'Medium';
     else if (basis === 'Title + details') level = sim >= 0.7 && unknown.length === 0 ? 'Medium' : 'Low';
+    else if (basis === 'Brand + size + pack' || basis === 'Brand + model in title' || basis === 'Exact title') level = 'Medium';
     else level = sim != null && sim >= 0.35 && !conflicts.length ? 'Low' : 'None';
     if (!basis && sim == null) basis = 'Not enough details';
     return { level, basis: basis || 'Title only', similarity: sim, agree, conflicts, unknown };
@@ -829,6 +849,7 @@
       return Object.assign(out, { code: a, type: 'UPC-E', valid: true, alts: [d] });
     }
     if (d.length === 11 && gtinCheckOk('0' + d)) return Object.assign(out, { code: '0' + d, type: 'UPC-A', valid: true, alts: [] });
+    if (d.length === 11) { out.error = `${d} has 11 digits. A UPC-A has 12 (the first is often a 0 printed at the side of the bars) — check the number.`; return out; }
     const TYPE = { 8: 'EAN-8', 12: 'UPC-A', 13: 'EAN-13', 14: 'GTIN-14' };
     if (!TYPE[d.length]) { out.error = 'A barcode number has 8, 12, 13 or 14 digits.'; return out; }
     out.code = d; out.type = TYPE[d.length]; out.valid = gtinCheckOk(d);
@@ -903,6 +924,9 @@
     if (x.packsAssumed) add('packs', 'Matched by UPC, but pack counts aren’t checked — compare the Amazon listing with the item');
     if (x.match === 'different') add('different', 'The item you’re buying looks different from the Amazon listing');
     else if (x.match !== 'confirmed') add('match', 'Amazon match not confirmed');
+    // Only Seller Central can say whether you may sell an ASIN; until you check, it is "Not checked".
+    if (x.eligibility === 'restricted') add('restricted', 'Restricted in Seller Central — you can’t sell this listing');
+    else if (x.eligibility !== 'eligible') add('eligibility', 'Selling eligibility not checked — look up this ASIN in Seller Central');
     const stock = P ? stockState(P.stock) : null;
     if (stock === 'Out of stock') add('stock', `Out of stock${P.store ? ' at ' + P.store : ''}`);
     else if (!stock || stock === 'Unknown') add('stockunknown', 'Supplier stock unknown — check before ordering', false);
@@ -951,10 +975,8 @@
     const units = {};
     if (monthly) {
       units.month = { value: monthly, min: true, kind: 'measured', source: 'Amazon “bought in past month” via Keepa', method: 'Amazon shows a rounded minimum (for example 100+)', at, confidence: 'high' };
-      units.week = { value: Math.round(monthly * 7 / 30), min: true, kind: 'estimate', source: 'Keepa', method: 'Past-month figure × 7 ÷ 30 (assumes even sales through the month)', at, confidence: 'low' };
     } else if (drops.d30 > 0) {
       units.month = { value: drops.d30, min: true, kind: 'estimate', source: 'Keepa sales-rank drops', method: 'Each sales-rank drop in the last 30 days counted as at least one sale', at, confidence: 'medium' };
-      units.week = { value: Math.round(drops.d30 * 7 / 30), min: true, kind: 'estimate', source: 'Keepa sales-rank drops', method: '30-day rank drops × 7 ÷ 30', at, confidence: 'low' };
     }
     // Year: 12 monthly readings from Keepa's history, else rank drops over 365 days.
     const yearAgo = now - 365 * 864e5;
@@ -967,10 +989,11 @@
       units.year = { value: drops.d365, min: true, kind: 'estimate', source: 'Keepa sales-rank drops', method: 'Each sales-rank drop in the last 365 days counted as at least one sale', at, confidence: 'medium' };
     }
     const why = 'No measured sales or sales-rank data for this listing (needs Keepa). DealShelf never estimates sales from a title or barcode.';
+    const whyWeek = 'No source reports weekly sales, and DealShelf doesn’t split a monthly figure into weeks.';
     const out = {};
     for (const [k, days] of [['week', 7], ['month', 30], ['year', 365]]) {
-      const u = units[k] || NA(why);
-      let rev = NA(u.value == null ? why : 'No Amazon price history to multiply by');
+      const u = units[k] || NA(k === 'week' && units.month ? whyWeek : why);
+      let rev = NA(u.value == null ? u.why : 'No Amazon price history to multiply by');
       if (u.value != null) {
         const pr = priceAvg(days);
         if (pr) rev = { value: Math.round(u.value * pr.value * 100) / 100, min: u.min, kind: 'estimate', source: u.source, method: `${u.min ? 'At least ' : ''}${u.value.toLocaleString('en-US')} units × ${pr.label} $${pr.value.toFixed(2)}`, at, confidence: u.confidence === 'high' ? 'medium' : u.confidence };
@@ -986,6 +1009,61 @@
       own[k] = inP.length ? { units: inP.reduce((a, s) => a + +s.qty, 0), revenue: Math.round(inP.reduce((a, s) => a + +s.qty * (+s.price || 0), 0) * 100) / 100, kind: 'measured', source: 'Your Test Buy Tracker sales' } : null;
     }
     return { periods: out, own, hasDemand: Boolean(units.month || units.year) };
+  }
+
+  // ---------- selling eligibility ----------
+  // Saved on the Amazon product record as { status: 'eligible' | 'restricted', at, by }. Only you can check it, in Seller Central.
+  const ELIG_LABEL = { unchecked: 'Not checked', eligible: 'You can sell it (you checked in Seller Central)', restricted: 'Restricted in Seller Central' };
+  function eligibilityOf(rec) {
+    const e = rec && rec.eligibility;
+    const code = e && (e.status === 'eligible' || e.status === 'restricted') ? e.status : 'unchecked';
+    return { code, label: ELIG_LABEL[code], at: code === 'unchecked' ? null : e.at || null, by: code === 'unchecked' ? null : e.by || null };
+  }
+  const SELLER_CENTRAL_SEARCH = (asin) => 'https://sellercentral.amazon.com/product-search/search?q=' + encodeURIComponent(cleanAsin(asin) || '');
+
+  // ---------- scan → Buy List guide ----------
+  // c: { code, identified, identWhy, match: 'confirmed' | 'candidates' | 'none' | 'notfound' | 'notmatch', candidates,
+  //      packsOk, missing: ['Amazon price', 'buy cost', 'FBA fee', ...], profit, meets, eligibility, onBuyList }
+  // Each step: done / next / todo / warn (can carry on) / stop (nothing more to do). Exactly one step is "next" unless stopped or finished.
+  const PLAIN_MISSING = {
+    'confirmed Amazon match': 'a confirmed Amazon match',
+    'Amazon price': 'the Amazon price — open the listing and type what it sells for',
+    'buy cost': 'your buy cost — what the store charges you',
+    'FBA fee': 'the FBA fee — from Amazon’s Revenue Calculator',
+    'FBM shipping cost': 'your shipping cost to the customer',
+  };
+  function scanProgress(c) {
+    const steps = [];
+    const S = (key, label, state, text) => steps.push({ key, label, state, text });
+    const money = (v) => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
+    S('scan', 'Scan', c.code ? 'done' : 'todo', c.code ? `Barcode ${c.code} read.` : 'Scan the barcode or type its number.');
+    S('identify', 'Identify', c.identified ? 'done' : 'warn', c.identified ? 'Product name found.'
+      : `Not identified. ${c.identWhy ? c.identWhy + ' ' : ''}You can still search Amazon by UPC, or type the name with Edit details.`);
+    const confirmed = c.match === 'confirmed';
+    const found = confirmed || c.candidates > 0;
+    if (c.match === 'notfound') S('find', 'Find on Amazon', 'stop', 'You marked this as not sold on Amazon. Click Search again if that changes.');
+    else S('find', 'Find on Amazon', found ? 'done' : 'todo', confirmed ? 'Amazon listing chosen.'
+      : found ? `${c.candidates} possible Amazon listing${c.candidates === 1 ? '' : 's'} to compare.`
+      : c.match === 'notmatch' ? 'Every result so far was marked not a match. Search again, or paste the right ASIN.'
+      : 'Search Amazon (exact title first), open the right listing, then send it to DealShelf or paste its ASIN.');
+    const verified = confirmed && Boolean(c.packsOk);
+    S('verify', 'Verify product and pack', verified ? 'done' : 'todo', verified ? 'You confirmed the same product and the pack counts.'
+      : confirmed ? 'Matched by UPC, but the pack counts aren’t checked. Compare how many items each listing contains.'
+      : 'Compare brand, size, variant and how many items each listing contains, then click Confirm this match.');
+    const missing = (c.missing || []).filter((m) => m !== 'confirmed Amazon match');
+    S('costs', 'Enter costs', confirmed && !missing.length ? 'done' : 'todo', !confirmed ? 'After you confirm the match: record the Amazon price, the FBA fee and your buy cost.'
+      : !missing.length ? 'Amazon price, Amazon fee and your buy cost are recorded.'
+      : `Still needed: ${missing.map((m) => PLAIN_MISSING[m] || m).join('; ')}.`);
+    const profitOk = c.profit != null && !missing.length && confirmed;
+    const el = c.eligibility || 'unchecked';
+    if (el === 'restricted') S('profit', 'Review profit', 'stop', 'Restricted in Seller Central — don’t buy this to sell on Amazon.');
+    else S('profit', 'Review profit', profitOk && el === 'eligible' ? 'done' : 'todo', !profitOk ? 'Profit is worked out once every number above is recorded. Nothing is guessed.'
+      : `${money(c.profit)} profit per unit (${c.meets ? 'meets' : 'misses'} your target). ${el === 'eligible' ? 'Selling eligibility checked.' : 'Selling eligibility: Not checked — look up this ASIN in Seller Central, then mark what it says.'}`);
+    S('buy', 'Buy List', c.onBuyList ? 'done' : 'todo', c.onBuyList ? 'On your Buy List. Tick its checklist there before ordering.' : 'Add it to the Buy List to plan the order and track it.');
+    const stopped = steps.some((x) => x.state === 'stop');
+    const nx = stopped ? -1 : steps.findIndex((x) => x.state === 'todo');
+    if (nx >= 0) steps[nx].state = 'next';
+    return { steps, next: nx >= 0 ? steps[nx].key : null, stopped, finished: !stopped && nx < 0 };
   }
 
   // ---------- price stability ----------
@@ -1004,60 +1082,112 @@
 
   // ---------- Winning Products ----------
   // Scores products whose profit DealShelf can verify (Product Finder tier "ranked"), from 0 to 100:
-  //   profit 25 · ROI 20 · demand evidence 20 · competition 10 · price stability 10 · stock 5 · data completeness 10.
-  // Anything not recorded scores 0 for that part and is listed, so missing data never helps a product.
-  //   x: { assess (finderAssess result), profit, roi, demand: { monthly, drops30, rank }, offers, stability, stock, matchStatus }
+  //   profit 25 · ROI 20 · margin 10 · price freshness 10 · supplier stock 5 · demand 15 · competition 10 · price stability 5.
+  // A score needs a verified deal: confirmed match, pack counts checked, Amazon price, cost and Amazon fee.
+  // Anything not recorded scores 0 for that part and is listed as unknown, so missing data never helps a product.
+  //   x: { assess (finderAssess result), profit, roi, margin, demand: { monthly, drops30, rank }, offers, stability, stock,
+  //        packsOk (false = pack counts not checked), eligibility, ready (its Buy List entry is Ready to buy) }
   function winnerAssess(x, opts = {}) {
     const a = x.assess || {};
     const tp = opts.targetProfit > 0 ? opts.targetProfit : 3;
     const tr = opts.targetRoi > 0 ? opts.targetRoi : 30;
-    const out = { eligible: a.tier === 'ranked', score: null, parts: {}, reasons: [], flags: [], insufficient: [], status: 'Not enough data' };
+    const out = { eligible: a.tier === 'ranked' && x.packsOk !== false, score: null, parts: {}, reasons: [], flags: [], unknown: [], insufficient: [], status: 'Needs work', profitable: false, ready: false };
     if (!out.eligible) {
-      out.insufficient = [].concat(a.missing || [], a.review || []);
+      out.insufficient = [].concat(a.missing || [], a.review || [], x.packsOk === false ? ['Pack counts not checked'] : []);
       if (!out.insufficient.length) out.insufficient.push('Profit can’t be verified yet');
-      out.status = a.tier === 'notmatch' ? 'Not a match' : 'Not enough data';
+      out.status = a.tier === 'notmatch' ? 'Not a match' : 'Needs work';
       return out;
     }
     const clamp = (v) => Math.max(0, Math.min(1, v));
     const P = out.parts;
     P.profit = Math.round(25 * clamp(x.profit / (2 * tp)));
     P.roi = Math.round(20 * clamp((x.roi * 100) / (2 * tr)));
+    if (x.margin != null && isFinite(x.margin)) { P.margin = Math.round(10 * clamp(x.margin / 0.3)); out.reasons.push(`Margin ${(x.margin * 100).toFixed(1)}% (full points at 30%)`); }
+    else { P.margin = 0; out.unknown.push('Margin'); }
+    out.reasons.push('Amazon match confirmed by you', 'Pack counts checked');
+    const stale = a.warnings || [];
+    P.freshness = stale.length ? 0 : 10;
+    if (!stale.length) out.reasons.push('Both prices checked recently');
+    for (const w of stale) out.flags.push({ code: 'stale', text: w });
+    if (x.stock === 'In stock') { P.stock = 5; out.reasons.push('In stock at the supplier'); }
+    else if (x.stock === 'Limited') { P.stock = 2; out.flags.push({ code: 'limited', text: 'Limited supplier stock' }); }
+    else if (x.stock === 'Out of stock') { P.stock = 0; out.flags.push({ code: 'oos', text: 'Out of stock at the supplier', blocking: true }); }
+    else { P.stock = 0; out.unknown.push('Supplier stock'); }
     const d = x.demand || {};
-    if (d.monthly > 0) { P.demand = Math.round(20 * clamp(Math.log10(d.monthly) / 3)); out.reasons.push(`${d.monthly.toLocaleString('en-US')}+ bought last month (Amazon, via Keepa)`); }
-    else if (d.drops30 > 0) { P.demand = Math.round(20 * clamp(Math.log10(d.drops30 + 1) / 2.5) * 0.85); out.reasons.push(`${d.drops30} sales-rank drops in 30 days (Keepa) — about that many sales or more`); }
-    else { P.demand = 0; out.flags.push({ code: 'demand', text: 'No demand evidence — sales unknown (needs Keepa)' }); }
+    if (d.monthly > 0) { P.demand = Math.round(15 * clamp(Math.log10(d.monthly) / 3)); out.reasons.push(`${d.monthly.toLocaleString('en-US')}+ bought last month (Amazon, via Keepa)`); }
+    else if (d.drops30 > 0) { P.demand = Math.round(15 * clamp(Math.log10(d.drops30 + 1) / 2.5) * 0.85); out.reasons.push(`${d.drops30} sales-rank drops in 30 days (Keepa) — about that many sales or more`); }
+    else { P.demand = 0; out.unknown.push('Demand (needs Keepa or your own sales)'); }
     if (d.rank > 0) out.reasons.push(`Sales rank #${Number(d.rank).toLocaleString('en-US')} (Keepa)`);
     if (x.offers != null) {
       const n = x.offers;
       P.competition = Math.round(10 * (n <= 3 ? 1 : n <= 10 ? 0.6 : n <= 20 ? 0.3 : 0.1));
       out.reasons.push(`${n} new-offer seller${n === 1 ? '' : 's'} (Keepa)`);
       if (n > 20) out.flags.push({ code: 'crowded', text: `${n} sellers — crowded listing` });
-    } else { P.competition = 0; out.flags.push({ code: 'competition', text: 'Number of sellers unknown (needs Keepa)' }); }
+    } else { P.competition = 0; out.unknown.push('Competition (needs Keepa)'); }
     if (x.stability) {
       const sw = x.stability.swing;
-      P.stability = Math.round(10 * (sw < 0.05 ? 1 : sw < 0.1 ? 0.7 : sw < 0.2 ? 0.4 : 0.1));
+      P.stability = Math.round(5 * (sw < 0.05 ? 1 : sw < 0.1 ? 0.7 : sw < 0.2 ? 0.4 : 0.1));
       out.reasons.push(`Price moved ${(sw * 100).toFixed(0)}% low-to-high (${x.stability.from})`);
       if (sw >= 0.2) out.flags.push({ code: 'swing', text: `Amazon price swings ${(sw * 100).toFixed(0)}% — check the low before buying` });
-    } else { P.stability = 0; out.flags.push({ code: 'stability', text: 'Price stability unknown — record a few prices or connect Keepa' }); }
-    if (x.stock === 'In stock') { P.stock = 5; out.reasons.push('In stock at the supplier'); }
-    else if (x.stock === 'Limited') { P.stock = 2; out.flags.push({ code: 'limited', text: 'Limited supplier stock' }); }
-    else if (x.stock === 'Out of stock') { P.stock = 0; out.flags.push({ code: 'oos', text: 'Out of stock at the supplier', blocking: true }); }
-    else { P.stock = 0; out.flags.push({ code: 'stock', text: 'Supplier stock unknown' }); }
-    const have = [true, true, d.monthly > 0 || d.drops30 > 0, x.offers != null, Boolean(x.stability), x.stock && x.stock !== 'Unknown', !(a.warnings || []).length];
-    P.completeness = Math.round(10 * have.filter(Boolean).length / have.length);
-    for (const w of a.warnings || []) out.flags.push({ code: 'stale', text: w });
+    } else { P.stability = 0; out.unknown.push('Price stability (record a few prices or connect Keepa)'); }
     out.reasons.unshift(...(a.reasons || []).filter((r) => /Profit|Loses|ROI/.test(r)));
     out.score = Object.values(P).reduce((t, v) => t + v, 0);
-    const blocking = out.flags.some((f) => f.blocking || f.code === 'stale');
-    out.status = !a.meetsTarget ? (x.profit > 0 ? 'Below target' : 'Not profitable')
-      : P.demand === 0 ? 'Profitable — demand unknown'
-      : blocking ? 'Promising — fix flags first' : out.flags.length ? 'Promising — review flags' : 'Recommended';
+    if (x.eligibility === 'restricted') out.flags.push({ code: 'restricted', text: 'Restricted in Seller Central — you can’t sell it', blocking: true });
+    else if (x.eligibility !== 'eligible') out.flags.push({ code: 'eligibility', text: 'Selling eligibility: Not checked — look it up in Seller Central' });
+    out.profitable = x.profit > 0;
+    const blocking = out.flags.some((f) => f.blocking || f.code === 'stale' || f.code === 'eligibility');
+    // "Ready to buy" only when the Buy List says so (its checklist, prices and eligibility) and nothing here blocks it.
+    out.ready = Boolean(x.ready) && a.meetsTarget && x.eligibility === 'eligible' && !blocking;
+    out.status = x.eligibility === 'restricted' ? 'Restricted — can’t sell'
+      : !out.profitable ? 'Unprofitable'
+      : !a.meetsTarget ? 'Profitable — below your target'
+      : out.ready ? 'Ready to buy'
+      : 'Meets your target — finish the checks';
     return out;
+  }
+
+  // What a product in Winning Products still needs, and the one next step to take.
+  //   x: { kind, hasName, asin, leads (possible listings not confirmed yet), matchStatus, packsOk, packConflict, buy, sell, sellSrc, feeMissing, verified,
+  //        profitable, eligibility, buyStatus ('review' | 'ready' | 'skip' | null) }
+  const WIN_STEP = {
+    identify: 'Identify product', find: 'Find Amazon listing', verify: 'Verify match', pack: 'Check pack size',
+    cost: 'Enter purchase cost', price: 'Record Amazon price', fee: 'Record Amazon fees', deal: 'Complete deal check',
+    elig: 'Check selling eligibility', buy: 'Add to Buy List', buylist: 'Finish Buy List checks', open: 'Open in Buy List', review: 'Open Deal Check',
+  };
+  function winnerPlan(x) {
+    const missing = [];
+    const steps = [];
+    const need = (key, label) => { steps.push(key); if (label) missing.push(label); };
+    if (!x.hasName && !x.asin) need('identify', 'Product name');
+    if (!x.asin && x.leads > 0) need('verify', 'Confirmed match (possible listing found)');
+    else if (!x.asin) need('find', x.matchStatus === 'notmatch' ? 'A matching Amazon listing' : 'Amazon listing');
+    else if (x.matchStatus !== 'confirmed') need('verify', 'Confirmed match');
+    if (x.packConflict || x.packsOk === false) need('pack', x.packConflict ? 'Pack sizes differ — check them' : 'Pack size check');
+    if (x.buy == null) need('cost', 'Purchase cost');
+    // The Amazon price and fees belong to a listing: they're asked for once there is one.
+    if (x.asin && (!(x.sell > 0) || x.sellSrc === 'csv')) need('price', x.sellSrc === 'csv' ? 'Amazon price (the list’s price isn’t Amazon’s)' : 'Amazon price');
+    if (x.asin && x.feeMissing) need('fee', 'Amazon fees');
+    if (!x.verified) {
+      if (!steps.length) need('deal', null);
+      return { missing, next: { key: steps[0], label: WIN_STEP[steps[0]] } };
+    }
+    // Verified: unprofitable or restricted deals point back to their Deal Check; profitable ones move toward the Buy List.
+    const key = x.profitable === false || x.eligibility === 'restricted' ? 'review' : x.eligibility === 'unchecked' || !x.eligibility ? 'elig'
+      : !x.buyStatus || x.buyStatus === 'skip' ? 'buy' : x.buyStatus === 'ready' ? 'open' : 'buylist';
+    return { missing, next: { key, label: WIN_STEP[key] } };
+  }
+  // One entry per product: the Amazon listing when known, else the barcode plus pack count, so different
+  // sizes or pack quantities are never combined. Without either, the record stands alone.
+  function winnerKey(x) {
+    if (x.asin) return 'asin:' + x.asin;
+    const c = x.upc ? canonCode(x.upc) : null;
+    if (c) return 'upc:' + c + '|' + (x.pack > 0 ? x.pack : '?');
+    return (x.kind || 'row') + ':' + (x.id || Math.random().toString(36).slice(2));
   }
 
   // ---------- backup file (move data between the laptop and the phone app) ----------
   // The data stores DealShelf saves (same names as the server's data\*.json files).
-  const STORE_NAMES = ['amazon-items', 'supplier-lists', 'offers', 'buy-list', 'match-decisions', 'retail-items', 'test-buys'];
+  const STORE_NAMES = ['amazon-items', 'supplier-lists', 'offers', 'buy-list', 'match-decisions', 'retail-items', 'test-buys', 'discover', 'suppliers', 'observations'];
   const BACKUP_FORMAT = 1;
   // Settings and saved calculations kept in the browser: keys starting with "apd".
   const isBackupBrowserKey = (k) => typeof k === 'string' && /^apd[.:]/.test(k);
@@ -1074,7 +1204,7 @@
     if (!(b.backupFormat >= 1)) return 'This backup file has no format number.';
     if (b.backupFormat > BACKUP_FORMAT) return 'This backup was made by a newer DealShelf. Update this copy first.';
     if (!b.stores || typeof b.stores !== 'object' || Array.isArray(b.stores)) return 'The backup file has no data in it.';
-    const shape = { 'amazon-items': 'object', 'match-decisions': 'object' };
+    const shape = { 'amazon-items': 'object', 'match-decisions': 'object', suppliers: 'object' };
     for (const n of Object.keys(b.stores)) {
       if (!STORE_NAMES.includes(n)) return `Unknown data in the backup: "${n}".`;
       const v = b.stores[n];
@@ -1217,5 +1347,448 @@
     return list.length > 500 ? list.slice(-500) : list;
   }
 
-  return { stockState, gtinCheckOk, upcEtoA, readBarcode, matchVerdict, autoMatch, dealSheet, salesEstimate, priceStability, winnerAssess, STORE_NAMES, makeBackup, backupProblem, backupSummary, isBackupBrowserKey, finderAssess, finderGroup, cleanRetailRead, retailCode, cleanAmazonRead, amazonSearches, matchConfidence, MATCH_STATUS, retailStatus, retailIssues, addPriceCheck, walmartQueries, walmartLink, retailerLink, retailerOfUrl, retailerSearch, upcItem, merchantName, shippingCost, safeImage, IMAGE_HOSTS, ageDays, isStale, orderPlan, orderTotals, testBuySummary, canonCode, cleanCode, cleanNum, parseDate, buildSupplierRow, deliveredUnitCost, migrateItem, addPriceHistory, sizeKey, sizesDiffer, variantsDiffer, compareDetails, supplierSide, cleanAsin, parsePack, parseSize, tokens, similarity, brandsCompatible, matchOffers, indexProducts, matchSupplierRow, packRatio, maxBuyCost, amazonPrice, itemFromKeepa, productFromItem, uniqCodes, PRICE_NAMES };
+  // ================= Discover: Amazon pages you send, sales performance, Where to Buy, wholesale =================
+  // "2K+ bought in past month" (Amazon's own figure, shown on search results and some listings) -> 2000.
+  function parseBought(txt) {
+    const m = String(txt || '').replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*([KkMm])?\+?\s*bought in (?:the )?past month/);
+    if (!m) return null;
+    const n = parseFloat(m[1]) * (m[2] ? (/k/i.test(m[2]) ? 1000 : 1e6) : 1);
+    return n > 0 && n < 1e8 ? Math.round(n) : null;
+  }
+  // "#1,234 in Home & Kitchen (See Top 100 in Home & Kitchen) #5 in Kitchen Utensils" -> [{rank, category}, …]
+  function parseBsr(txt) {
+    const out = [];
+    const re = /#\s?([\d,]+)\s+in\s+([^#(]+?)(?=\s*\(|\s*#|$)/g;
+    let m;
+    const s = String(txt || '').replace(/\s+/g, ' ');
+    while ((m = re.exec(s)) && out.length < 5) {
+      const rank = parseInt(m[1].replace(/,/g, ''), 10);
+      const category = m[2].trim().replace(/[.,;:]+$/, '').slice(0, 80);
+      if (rank > 0 && category) out.push({ rank, category });
+    }
+    return out;
+  }
+  const srating = (v) => (typeof v === 'number' && v >= 0 && v <= 5 ? Math.round(v * 10) / 10 : null);
+  // A Best Sellers page or search results page read by the Edge extension when you choose
+  // "Send this Amazon list to DealShelf". Only what the page showed; anything unread stays null.
+  function cleanAmazonList(d) {
+    d = d && typeof d === 'object' ? d : {};
+    let url = null;
+    try { const u = new URL(String(d.url || '')); if (u.protocol === 'https:' && /(^|\.)amazon\.com$/.test(u.hostname)) url = u.href.slice(0, 500); } catch { /* not a link */ }
+    const kind = d.kind === 'search' ? 'search' : d.kind === 'bestsellers' ? 'bestsellers' : null;
+    const seen = new Set();
+    const items = [];
+    for (const r of Array.isArray(d.items) ? d.items.slice(0, 120) : []) {
+      const asin = cleanAsin(r && r.asin);
+      if (!asin || seen.has(asin)) continue;
+      seen.add(asin);
+      items.push({
+        asin, rank: sint(r.rank, 100000) || null, title: sstr(r.title, 300), image: safeImage(r.image), price: smoney(r.price),
+        rating: srating(r.rating), reviews: sint(r.reviews, 1e8), bought: sint(r.bought, 1e8), sponsored: r.sponsored === true,
+        partial: r.partial === true, // only the ASIN and rank were on the page (the product hadn't loaded yet)
+      });
+    }
+    let nextUrl = null;
+    try { const u = new URL(String(d.nextUrl || '')); if (u.protocol === 'https:' && /(^|\.)amazon\.com$/.test(u.hostname)) nextUrl = u.href.slice(0, 500); } catch { /* none */ }
+    return {
+      kind, url, listTitle: sstr(d.listTitle, 160), category: sstr(d.category, 120), readAt: siso(d.readAt) || new Date().toISOString(), items, readError: sstr(d.readError, 200),
+      // What the page itself said about the list: its page number, how many products it lists, and the next page.
+      pageNo: sint(d.pageNo, 100) || null, pageTotal: sint(d.pageTotal, 1000) || null, nextUrl,
+    };
+  }
+  // Adds a list you sent to your Discover products (one record per ASIN). Keeps the newest reading of each
+  // field and remembers where it came from; nothing is estimated.
+  function discoverMerge(list, read, now) {
+    list = Array.isArray(list) ? list : [];
+    const at0 = read.readAt || now || new Date().toISOString();
+    const src = read.source || (read.kind === 'bestsellers' ? 'Amazon Best Sellers page' : read.kind === 'product' ? 'Amazon product page' : 'Amazon search results');
+    // Where the reading came from: a page you captured in Edge, a file you imported, or a data source API.
+    const origin = read.origin || (read.kind === 'api' ? 'api' : read.kind === 'import' ? 'import' : 'capture');
+    let added = 0; let updated = 0;
+    for (const r of read.items) {
+      if (r.sponsored || !r.asin) continue; // ads aren't evidence of sales
+      const at = r.at || at0;
+      let e = list.find((x) => x.asin === r.asin);
+      if (!e) { e = { asin: r.asin, firstSeenAt: at0, origin, seen: [] }; list.push(e); added++; } else updated++;
+      if (!e.origin) e.origin = origin;
+      for (const f of ['title', 'image', 'price', 'priceKind', 'rating', 'reviews', 'brand', 'offers', 'packCount', 'subCategory']) if (r[f] != null) { e[f] = r[f]; e[f + 'At'] = at; }
+      if (Array.isArray(r.bsr) && r.bsr.length) { e.bsr = r.bsr; e.bsrAt = at; }
+      if (Array.isArray(r.upcs) && r.upcs.length) e.upcs = r.upcs;
+      if (r.price != null) e.priceSrc = src;
+      if (r.listRank) e.bestseller = { rank: r.listRank, category: r.listCategory || read.category || null, url: read.url || null, at: r.listAt || at, src };
+      else if (read.kind === 'bestsellers' && r.rank) e.bestseller = { rank: r.rank, category: read.category || read.listTitle || null, url: read.url, at, src };
+      if (r.bought != null) e.bought = { value: r.bought, at, src: read.boughtSrc || 'Amazon (“bought in past month”)' };
+      // A sales estimate from a file you imported (another tool's estimate, not Amazon's figure).
+      if (r.estSales != null) e.estSales = { value: r.estSales, at, src: read.estSalesSrc || src };
+      const cat = r.category || read.category;
+      if (cat && (!e.category || read.kind === 'api')) e.category = cat;
+      e.seen = [{ src, origin, title: read.listTitle || read.category || null, url: read.url || null, at }].concat((e.seen || []).filter((s) => !(s.url === (read.url || null) && s.src === src))).slice(0, 5);
+      // When this reading was taken: the row's own date when the source gives one, otherwise the read time.
+      if (!e.updatedAt || String(at) >= String(e.updatedAt) || e.seen.length === 1) e.updatedAt = at;
+    }
+    return { list, added, updated };
+  }
+
+  // Products from a connected data source (Keepa or SP-API), as the server returned them.
+  // Only real values pass: bad numbers become null, pictures only from known picture hosts.
+  function cleanApiDiscover(resp) {
+    resp = resp || {};
+    const n = (v, min = 0) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : null);
+    const str = (v, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+    const items = (Array.isArray(resp.items) ? resp.items : []).filter((x) => x && /^[A-Z0-9]{10}$/.test(x.asin || '')).slice(0, 100).map((x) => ({
+      asin: x.asin, title: str(x.title, 400), brand: str(x.brand, 120), image: safeImage(x.image),
+      price: n(x.price) != null && x.price > 0 ? Math.round(x.price * 100) / 100 : null, priceKind: str(x.priceKind, 60),
+      bsr: (Array.isArray(x.bsr) ? x.bsr : []).filter((b) => b && n(b.rank, 1) != null).slice(0, 4).map((b) => ({ rank: Math.round(b.rank), category: str(b.category, 120) || 'its category' })),
+      category: str(x.category, 120), subCategory: str(x.subCategory, 120),
+      rating: n(x.rating) != null && x.rating <= 5 ? Math.round(x.rating * 10) / 10 : null, reviews: n(x.reviews) != null ? Math.round(x.reviews) : null,
+      bought: n(x.bought, 1), offers: n(x.offers) != null ? Math.round(x.offers) : null,
+      upcs: (Array.isArray(x.upcs) ? x.upcs : []).map(String).filter((u) => /^\d{8,14}$/.test(u)).slice(0, 5),
+      packCount: n(x.packCount, 1), listRank: n(x.listRank, 1), listCategory: str(x.listCategory, 120), listAt: str(x.listAt, 40),
+      at: str(x.at, 40),
+    }));
+    return { kind: 'api', source: str(resp.source, 120) || 'Data source', readAt: str(resp.at, 40) || new Date().toISOString(), category: str(resp.category, 120), boughtSrc: 'Amazon “bought in past month”, via ' + (str(resp.provider, 20) === 'spapi' ? 'SP-API' : 'Keepa'), items };
+  }
+
+  // Sales performance: how well a product sells on Amazon, from real readings only.
+  // Separate from the resale opportunity (your cost, fees and profit): a best seller can still lose money.
+  //   x: { bought: {value, at}, keepaMonthly, keepaAt, bsr: [{rank, category}], bsrAt, bestseller: {rank, category, at},
+  //        reviews, reviewsAt, rating, offers, offersAt }
+  function salesPerformance(x, opts = {}) {
+    x = x || {};
+    const now = opts.now || Date.now();
+    const lim = opts.staleDays > 0 ? opts.staleDays : 7;
+    const status = (v, at, kind) => (v == null ? 'unavailable' : isStale(at, lim, now) ? 'outdated' : kind || 'verified');
+    const fields = [];
+    const add = (name, value, at, source, kind) => fields.push({ name, value, at: at || null, source, status: status(value, at, kind) });
+    const monthly = x.bought && x.bought.value != null ? x.bought.value : x.keepaMonthly != null ? x.keepaMonthly : null;
+    const monthlyAt = x.bought && x.bought.value != null ? x.bought.at : x.keepaAt;
+    add('Bought in past month', monthly != null ? `${Number(monthly).toLocaleString('en-US')}+` : null, monthlyAt, x.bought && x.bought.value != null ? (x.bought.src && /via/.test(x.bought.src) ? x.bought.src : 'Amazon (shown on the page you sent)') : x.keepaMonthly != null ? 'Amazon, via Keepa' : 'Not shown — Amazon only shows it on some listings', 'verified');
+    const top = (x.bsr || [])[0];
+    add('Best Sellers Rank', top ? `#${top.rank.toLocaleString('en-US')} in ${top.category}` : null, x.bsrAt, top ? (x.bsrSrc || 'Amazon listing page') : 'Send the product page from Edge, or connect SP-API/Keepa');
+    add('Best Sellers list', x.bestseller ? `#${x.bestseller.rank} in ${x.bestseller.category || 'its category'}` : null, x.bestseller && x.bestseller.at, (x.bestseller && x.bestseller.src) || 'Amazon Best Sellers page you sent');
+    add('Reviews', x.reviews != null ? `${Number(x.reviews).toLocaleString('en-US')}${x.rating != null ? ` · ${x.rating}★` : ''}` : null, x.reviewsAt, x.reviewsSrc || 'Amazon page');
+    add('Sellers on the listing', x.offers != null ? String(x.offers) : null, x.offersAt, x.offers != null ? (x.offersSrc || 'Keepa or SP-API') : 'Needs Keepa or SP-API');
+    if (x.estSales && x.estSales.value != null) add('Estimated monthly sales (from your file)', `${Number(x.estSales.value).toLocaleString('en-US')} / month`, x.estSales.at, (x.estSales.src || 'Imported file') + ' — another tool’s estimate, not Amazon’s figure', 'estimated');
+    let level = 'Unknown';
+    let label = 'Sales unknown';
+    const reasons = [];
+    if (monthly != null) {
+      level = monthly >= 1000 ? 'Strong' : monthly >= 100 ? 'Moderate' : 'Low';
+      label = `${level} — ${Number(monthly).toLocaleString('en-US')}+ bought in the past month`;
+      reasons.push(`Amazon shows ${Number(monthly).toLocaleString('en-US')}+ bought in the past month`);
+    } else if (x.bestseller) {
+      level = 'Best seller';
+      label = `Best seller — #${x.bestseller.rank} in ${x.bestseller.category || 'its category'}, monthly sales not shown`;
+      reasons.push('On an Amazon Best Sellers list (ranked by recent sales). Amazon doesn’t show how many sold, and DealShelf doesn’t guess.');
+    } else if (top) {
+      level = 'Ranked';
+      label = `Ranked #${top.rank.toLocaleString('en-US')} in ${top.category} — monthly sales not shown`;
+      reasons.push('A lower Best Sellers Rank means more recent sales, but Amazon doesn’t publish the number sold. DealShelf doesn’t convert a rank into sales.');
+    } else if (x.estSales && x.estSales.value != null) {
+      level = 'Estimate only';
+      label = `Estimate only — about ${Number(x.estSales.value).toLocaleString('en-US')}/month according to ${x.estSales.src || 'your imported file'}`;
+      reasons.push('The only sales figure is an estimate from a file you imported (not Amazon’s own number). Check it against Amazon before relying on it.');
+    } else reasons.push('No sales reading yet. Send the Amazon page from Edge (right-click), or connect Keepa or SP-API.');
+    const outdated = fields.filter((f) => f.status === 'outdated').map((f) => f.name);
+    if (outdated.length) reasons.push(`Older than ${lim} days: ${outdated.join(', ')} — send the page again for a fresh reading`);
+    return { level, label, reasons, fields, monthly };
+  }
+
+  // Where to Buy: search links on each retailer's own site. A search link is not an offer: an offer needs a
+  // price you (or the extension) read from that retailer's product page.
+  const RETAILERS = [
+    { store: 'Walmart', search: 'https://www.walmart.com/search?q=', upc: true },
+    { store: 'Target', search: 'https://www.target.com/s?searchTerm=', upc: true },
+    { store: 'Costco', search: 'https://www.costco.com/CatalogSearch?keyword=' },
+    { store: 'Sam’s Club', search: 'https://www.samsclub.com/s/' },
+    { store: 'Walgreens', search: 'https://www.walgreens.com/search/results.jsp?Ntt=' },
+    { store: 'CVS', search: 'https://www.cvs.com/search?searchTerm=' },
+    { store: 'Home Depot', search: 'https://www.homedepot.com/s/' },
+    { store: 'Lowe’s', search: 'https://www.lowes.com/search?searchTerm=' },
+    { store: 'Best Buy', search: 'https://www.bestbuy.com/site/searchpage.jsp?st=' },
+    { store: 'eBay', search: 'https://www.ebay.com/sch/i.html?_nkw=', upc: true },
+    { store: 'Faire (wholesale)', search: 'https://www.faire.com/search?q=' },
+    { store: 'Google Shopping', search: 'https://www.google.com/search?tbm=shop&q=', upc: true },
+  ];
+  function whereToBuyLinks(p) {
+    p = p || {};
+    const name = [p.brand && p.title && !String(p.title).toLowerCase().includes(String(p.brand).toLowerCase()) ? p.brand : null, p.title].filter(Boolean).join(' ').slice(0, 120);
+    const upc = canonCode(p.upc) ? String(p.upc).replace(/\D/g, '') : null;
+    return RETAILERS.map((r) => ({
+      store: r.store,
+      byName: name ? r.search + encodeURIComponent(name) : null,
+      byUpc: upc && r.upc ? r.search + encodeURIComponent(upc) : null,
+    })).filter((r) => r.byName || r.byUpc);
+  }
+  // Delivered cost per unit for a retailer offer you recorded: price + tax + shipping split over the units.
+  function offerDelivered(o, taxPct) {
+    if (!o || !(o.price > 0)) return null;
+    return Math.round(deliveredUnitCost({ price: o.price, shipping: o.shipping || 0, taxPct: taxPct || 0, buyQty: o.buyQty || 1 }) / Math.max(1, o.packCount || 1) * 100) / 100;
+  }
+
+  // Wholesale research links (manual): they open searches, they don't prove anything.
+  function brandResearchLinks(brand, upc) {
+    const b = String(brand || '').trim();
+    const g = (q) => 'https://www.google.com/search?q=' + encodeURIComponent(q);
+    const gtin = canonCode(upc) ? String(upc).replace(/\D/g, '').padStart(14, '0') : null;
+    return [
+      b ? { label: `Find ${b}’s official website`, url: g(`${b} official website`) } : null,
+      b ? { label: 'Wholesale / become a retailer page', url: g(`${b} wholesale OR "become a retailer" OR "retailer application"`) } : null,
+      b ? { label: 'Authorized distributors', url: g(`${b} authorized distributor`) } : null,
+      b ? { label: `${b} on Faire (wholesale marketplace)`, url: 'https://www.faire.com/search?q=' + encodeURIComponent(b) } : null,
+      gtin ? { label: 'Who owns this barcode (GS1 lookup)', url: 'https://www.gs1.org/services/verified-by-gs1/results?gtin=' + gtin } : null,
+    ].filter(Boolean);
+  }
+
+  // Supplier directory record (brand, manufacturer, distributor or retailer).
+  const SUPPLIER_TYPES = ['Brand', 'Manufacturer', 'Distributor', 'Retailer'];
+  const SUPPLIER_RESPONSE = ['Not contacted', 'Waiting for reply', 'Replied', 'No reply', 'Declined'];
+  const SUPPLIER_APPLICATION = ['Not applied', 'Applied', 'Approved', 'Rejected'];
+  const SUPPLIER_AMAZON = ['Unknown', 'Allowed', 'Allowed with authorization letter', 'Not allowed'];
+  function cleanSupplier(s, now) {
+    s = s && typeof s === 'object' ? s : {};
+    const web = (v) => { try { const u = new URL(String(v || '').trim()); return /^https?:$/.test(u.protocol) ? u.href.slice(0, 300) : null; } catch { return null; } };
+    const email = (v) => (/^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/i.test(String(v || '').trim()) ? String(v).trim().slice(0, 120) : null);
+    const pick = (v, list) => (list.includes(v) ? v : list[0]);
+    return {
+      id: s.id || 'S' + Math.random().toString(36).slice(2, 10),
+      name: sstr(s.name, 120) || 'Unnamed supplier', type: pick(s.type, SUPPLIER_TYPES),
+      website: web(s.website), email: email(s.email), wholesaleEmail: email(s.wholesaleEmail), phone: sstr(s.phone, 40),
+      contactUrl: web(s.contactUrl), wholesaleUrl: web(s.wholesaleUrl),
+      products: Array.isArray(s.products) ? s.products.filter((p) => p && (p.asin || p.upc)).slice(0, 200).map((p) => ({ asin: cleanAsin(p.asin), upc: p.upc ? String(p.upc).replace(/\D/g, '').slice(0, 14) : null, title: sstr(p.title, 160) })) : [],
+      contactedAt: siso(s.contactedAt), response: pick(s.response, SUPPLIER_RESPONSE), application: pick(s.application, SUPPLIER_APPLICATION),
+      moq: sstr(s.moq, 160), quotes: Array.isArray(s.quotes) ? s.quotes.slice(0, 100).map((q) => ({ product: sstr(q.product, 160), price: smoney(q.price), at: siso(q.at) })).filter((q) => q.price != null) : [],
+      amazon: pick(s.amazon, SUPPLIER_AMAZON), notes: typeof s.notes === 'string' ? s.notes.slice(0, 4000) : '',
+      source: sstr(s.source, 200), createdAt: siso(s.createdAt) || now || new Date().toISOString(), updatedAt: now || new Date().toISOString(),
+      // Contact details found printed on the supplier's own website: the page and date. A detail you change
+      // afterwards is no longer marked as found there.
+      verified: (() => {
+        const out = {};
+        const v = s.verified && typeof s.verified === 'object' ? s.verified : {};
+        for (const f of ['email', 'wholesaleEmail', 'phone']) {
+          const x = v[f];
+          const cur = f === 'phone' ? sstr(s.phone, 40) : email(s[f]);
+          if (x && cur && String(x.value || '').toLowerCase() === cur.toLowerCase() && web(x.page)) out[f] = { value: cur, page: web(x.page), at: siso(x.at) };
+        }
+        return out;
+      })(),
+    };
+  }
+  // A professional first wholesale inquiry. You review and edit it; DealShelf never sends it.
+  function wholesaleEmail(biz, brand, products) {
+    biz = biz || {};
+    const name = sstr(biz.name, 120) || 'AAvender';
+    const who = sstr(brand, 120) || 'your company';
+    const items = (products || []).filter((p) => p && p.title).slice(0, 5);
+    const sig = [biz.contact, name, biz.website, biz.email, biz.phone, biz.address].map((v) => sstr(v, 200)).filter(Boolean);
+    const subject = `Wholesale account inquiry — ${name}`;
+    const body = [
+      `Hello ${who} team,`,
+      '',
+      `My name is ${sstr(biz.contact, 80) || '[your name]'} and I represent ${name}, an online retailer${biz.since ? ` operating since ${sstr(biz.since, 20)}` : ''}. We sell on Amazon and are interested in opening a wholesale account to carry ${who} products.`,
+      items.length ? `\nWe are particularly interested in:\n${items.map((p) => `• ${p.title}${p.upc ? ` (UPC ${p.upc})` : ''}`).join('\n')}` : null,
+      '',
+      'Could you please share:',
+      '• How to open a wholesale account, and any application form',
+      '• Your current product catalog and wholesale price list',
+      '• Minimum order quantity or minimum opening order',
+      '• Whether authorized resale on Amazon is allowed, and any reseller policy or authorization letter',
+      '• Confirmation that orders come with valid wholesale invoices',
+      '• Shipping terms (lead times, freight, prepaid/collect)',
+      '• Volume or tiered discounts',
+      '',
+      biz.taxNote ? `${sstr(biz.taxNote, 200)}\n` : null,
+      'Thank you for your time. I look forward to hearing from you.',
+      '',
+      'Best regards,',
+      ...(sig.length ? sig : [name]),
+    ].filter((l) => l !== null).join('\n');
+    return { subject, body };
+  }
+
+  // ================= Imported files, collected pages and history =================
+  // Columns DealShelf can read from a product research file (Helium 10, Jungle Scout, Keepa exports, your own sheet).
+  // Order matters: the first rule that fits a header wins, and each column is used once.
+  const IMPORT_FIELDS = [
+    { key: 'image', label: 'Picture URL', re: /\b(image|img|picture|photo|thumbnail)\b/ },
+    { key: 'asin', label: 'ASIN', re: /\basin\b/ },
+    { key: 'url', label: 'Amazon link', re: /\b(url|link)\b/ },
+    { key: 'upc', label: 'UPC / EAN', re: /\b(upc|ean|gtin|barcode)\b/ },
+    { key: 'title', label: 'Title', re: /\b(title|product name|item name|product details|name|product)\b/ },
+    { key: 'brand', label: 'Brand', re: /\b(brand|manufacturer)\b/ },
+    { key: 'bought', label: 'Bought in past month (Amazon)', re: /bought in (the )?past month/ },
+    { key: 'estSales', label: 'Estimated monthly sales (file)', re: /\b(sales|units sold|unit sales)\b/, not: /revenue|\$|rank|velocity/ },
+    { key: 'reviews', label: 'Number of ratings', re: /\b(review count|reviews|number of (ratings|reviews)|ratings count|rating count|of ratings|of reviews)\b/, not: /velocity|rating$/ },
+    { key: 'rating', label: 'Star rating', re: /\b(rating|ratings|stars|star rating|average rating)\b/ },
+    { key: 'bsr', label: 'Best Sellers Rank', re: /\b(bsr|sales rank|best sellers? rank|rank)\b/ },
+    { key: 'category', label: 'Category', re: /\b(category|department|niche)\b/ },
+    { key: 'offers', label: 'Number of sellers', re: /\b(sellers|offers|seller count|fba sellers)\b/, not: /best ?sellers? rank/ },
+    { key: 'price', label: 'Amazon price', re: /\b(price|buy box|buybox)\b/, not: /cost|fee|wholesale|net|profit|margin|supplier/ },
+    { key: 'packCount', label: 'Pack count', re: /\b(pack|package quantity|number of items|unit count)\b/ },
+    { key: 'date', label: 'Date collected', re: /\b(date|collected|captured|updated|scraped|time)\b/ },
+  ];
+  const headerKey = (h) => String(h || '').toLowerCase().replace(/[_\-./()#:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // headers: the file's first row. Returns { field: columnIndex } for the columns it recognises.
+  function importAutoMap(headers) {
+    const map = {};
+    const used = new Set();
+    for (const f of IMPORT_FIELDS) {
+      for (let i = 0; i < (headers || []).length; i++) {
+        if (used.has(i)) continue;
+        const h = headerKey(headers[i]);
+        if (!h || !f.re.test(h) || (f.not && f.not.test(h))) continue;
+        map[f.key] = i; used.add(i); break;
+      }
+    }
+    return map;
+  }
+  const numIn = (v) => { const m = String(v == null ? '' : v).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : null; };
+  const kNum = (v) => { const m = String(v == null ? '' : v).replace(/,/g, '').match(/(-?\d+(?:\.\d+)?)\s*([KkMm])?/); return m ? Math.round(parseFloat(m[1]) * (m[2] ? (/k/i.test(m[2]) ? 1000 : 1e6) : 1)) : null; };
+  const asinFrom = (v) => {
+    const s = String(v == null ? '' : v).trim();
+    const m = s.match(/\/(?:dp|gp\/product|gp\/aw\/d|product-reviews)\/([A-Z0-9]{10})(?:[/?#]|$)/i);
+    return cleanAsin(m ? m[1] : s);
+  };
+  // rows: data rows (header row removed); map: { field: column }. opts: { fileName, sourceName, collectedAt, firstRow }.
+  // Only values that are in the file are used. A row without a valid ASIN can't become a Discover product.
+  function importRows(rows, map, opts = {}) {
+    const col = (row, k) => (map[k] != null && map[k] >= 0 ? String(row[map[k]] == null ? '' : row[map[k]]).trim() : '');
+    const name = sstr(opts.sourceName, 80) || sstr(opts.fileName, 120) || 'file';
+    const source = `Imported file: ${name}`;
+    const collectedAt = (opts.collectedAt && parseDate(opts.collectedAt)) || new Date().toISOString();
+    const items = []; const skipped = []; const seen = new Set();
+    (rows || []).slice(0, 20000).forEach((row, i) => {
+      const n = (opts.firstRow || 2) + i;
+      if (!Array.isArray(row) || !row.some((x) => String(x == null ? '' : x).trim())) return;
+      const asin = asinFrom(col(row, 'asin')) || asinFrom(col(row, 'url'));
+      if (!asin) { skipped.push({ row: n, why: col(row, 'asin') || col(row, 'url') ? 'not a valid ASIN' : 'no ASIN' }); return; }
+      if (seen.has(asin)) { skipped.push({ row: n, why: `${asin} appears again (first row kept)` }); return; }
+      seen.add(asin);
+      const category = sstr(col(row, 'category'), 120);
+      const bsrTxt = col(row, 'bsr');
+      let bsr = /\bin\b/i.test(bsrTxt) ? parseBsr(bsrTxt.startsWith('#') ? bsrTxt : '#' + bsrTxt) : [];
+      if (!bsr.length) { const r = numIn(bsrTxt); if (r >= 1 && r < 1e8) bsr = [{ rank: Math.round(r), category: category || 'its category' }]; }
+      const rating = numIn(col(row, 'rating'));
+      const reviews = kNum(col(row, 'reviews'));
+      const price = numIn(col(row, 'price'));
+      const offers = numIn(col(row, 'offers'));
+      const pack = numIn(col(row, 'packCount'));
+      const upc = cleanCode(col(row, 'upc'));
+      const date = col(row, 'date') ? parseDate(col(row, 'date')) : null;
+      const bought = col(row, 'bought') ? parseBought(col(row, 'bought') + (/bought/i.test(col(row, 'bought')) ? '' : ' bought in past month')) : null;
+      const est = kNum(col(row, 'estSales'));
+      items.push({
+        asin, title: sstr(col(row, 'title').replace(/<[^>]*>/g, ''), 400), brand: sstr(col(row, 'brand'), 120), image: safeImage(col(row, 'image')),
+        price: smoney(price), rating: srating(rating), reviews: reviews != null && reviews >= 0 && reviews < 1e8 ? reviews : null,
+        bsr, category, offers: offers != null && offers >= 0 && offers < 10000 ? Math.round(offers) : null,
+        packCount: pack >= 1 && pack < 1000 ? Math.round(pack) : null, upcs: upc ? [upc] : [],
+        bought: bought || null, estSales: est != null && est >= 0 && est < 1e8 ? est : null,
+        at: date && Date.parse(date) <= Date.now() + 864e5 ? date : null,
+      });
+    });
+    return { kind: 'import', origin: 'import', source, readAt: collectedAt, items, skipped, boughtSrc: `Amazon “bought in past month”, as recorded in ${name}`, estSalesSrc: name };
+  }
+
+  // An Amazon product page you collected from Edge, as one Discover product.
+  function productCaptureRead(a) {
+    if (!a || !a.asin) return null;
+    const crumbs = a.category ? a.category.split(' › ') : [];
+    return {
+      kind: 'product', origin: 'capture', source: 'Amazon product page you collected', url: a.url, readAt: a.readAt,
+      items: [{
+        asin: a.asin, title: a.title, image: a.image, price: a.price, rating: a.rating, reviews: a.reviews, bsr: a.bsr || [], bought: a.bought || null,
+        brand: a.brand, packCount: a.packCount, upcs: a.upc ? [a.upc] : [], category: crumbs[0] || (a.bsr && a.bsr[0] ? a.bsr[0].category : null), subCategory: crumbs.length > 1 ? crumbs[crumbs.length - 1] : null,
+      }],
+    };
+  }
+
+  // ---------- history: every reading of a product, kept as a dated observation ----------
+  const ORIGIN_LABEL = { capture: 'Collected from an Amazon page', import: 'Imported from a file', api: 'From a data source API' };
+  function observationsOf(read) {
+    const out = [];
+    const origin = read.origin || (read.kind === 'api' ? 'api' : read.kind === 'import' ? 'import' : 'capture');
+    const src = read.source || (read.kind === 'bestsellers' ? 'Amazon Best Sellers page' : read.kind === 'product' ? 'Amazon product page' : 'Amazon search results');
+    for (const r of read.items || []) {
+      if (!r || !r.asin || r.sponsored) continue;
+      const o = { asin: r.asin, at: r.at || read.readAt, src, origin };
+      if (r.price != null) o.price = r.price;
+      const listRank = r.listRank || (read.kind === 'bestsellers' ? r.rank : null);
+      if (listRank) { o.listRank = listRank; o.listCategory = r.listCategory || read.category || null; }
+      if (Array.isArray(r.bsr) && r.bsr[0]) { o.bsr = r.bsr[0].rank; o.bsrCategory = r.bsr[0].category; }
+      if (r.rating != null) o.rating = r.rating;
+      if (r.reviews != null) o.reviews = r.reviews;
+      if (r.bought != null) o.bought = r.bought;
+      if (r.estSales != null) o.estSales = r.estSales;
+      if (r.offers != null) o.offers = r.offers;
+      if (Object.keys(o).length > 4) out.push(o); // at least one reading besides who/when/where
+    }
+    return out;
+  }
+  // Adds observations, skipping exact repeats (same product, time and source). Keeps the newest `max`.
+  function addObservations(list, obs, max = 50000) {
+    list = Array.isArray(list) ? list : [];
+    const key = (o) => o.asin + '|' + o.at + '|' + o.src;
+    const have = new Set(list.map(key));
+    let added = 0;
+    for (const o of obs || []) { if (!have.has(key(o))) { list.push(o); have.add(key(o)); added++; } }
+    if (list.length > max) { list.sort((a, b) => String(a.at).localeCompare(String(b.at))); list.splice(0, list.length - max); }
+    return { list, added };
+  }
+  // A product's observations, newest first, and how its price, rank and ratings changed.
+  function historyOf(list, asin) {
+    const obs = (Array.isArray(list) ? list : []).filter((o) => o.asin === asin).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const change = (f) => {
+      const v = obs.filter((o) => o[f] != null);
+      if (v.length < 2) return null;
+      return { first: v[v.length - 1][f], firstAt: v[v.length - 1].at, last: v[0][f], lastAt: v[0].at, count: v.length };
+    };
+    return { obs, price: change('price'), bsr: change('bsr'), listRank: change('listRank'), reviews: change('reviews') };
+  }
+
+  // ---------- possible Amazon listings for one of your retailer products ----------
+  // pool: Amazon listings DealShelf already has (Discover products, Amazon pages you sent, UPCitemdb's ASIN).
+  // Ranked by the matching order (UPC, brand + model, exact title, details). Never confirms anything.
+  function amazonCandidates(r, pool, o = {}) {
+    const order = { High: 0, Medium: 1, Low: 2 };
+    const out = [];
+    const seen = new Set();
+    for (const a of pool || []) {
+      if (!a || !a.asin || seen.has(a.asin) || (o.skip && o.skip.includes(a.asin))) continue;
+      seen.add(a.asin);
+      const c = matchConfidence(r, a);
+      if (c.level === 'None') continue;
+      if (c.level === 'Low' && !(c.similarity >= 0.3) && !c.agree.length) continue;
+      out.push({ asin: a.asin, title: a.title || null, image: a.image || null, brand: a.brand || null, src: a.src || null, c });
+    }
+    const net = (m) => m.c.agree.length - m.c.conflicts.length;
+    out.sort((x, y) => order[x.c.level] - order[y.c.level] || net(y) - net(x) || (y.c.similarity || 0) - (x.c.similarity || 0));
+    return out.slice(0, o.max || 6);
+  }
+
+  // A polite follow-up to a wholesale inquiry that hasn't been answered. You review it; DealShelf never sends it.
+  function wholesaleFollowUp(biz, brand, contactedAt, products) {
+    biz = biz || {};
+    const name = sstr(biz.name, 120) || 'AAvender';
+    const who = sstr(brand, 120) || 'your company';
+    const when = siso(contactedAt) ? new Date(contactedAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : null;
+    const items = (products || []).filter((p) => p && p.title).slice(0, 3);
+    const sig = [biz.contact, name, biz.website, biz.email, biz.phone].map((v) => sstr(v, 200)).filter(Boolean);
+    return {
+      subject: `Following up: wholesale account inquiry — ${name}`,
+      body: [
+        `Hello ${who} team,`,
+        '',
+        `I’m following up on my email${when ? ` of ${when}` : ''} about opening a wholesale account for ${name}.${items.length ? ` We remain interested in ${items.map((p) => p.title).join('; ')}.` : ''}`,
+        '',
+        'If there is a better person or department to contact about new retail accounts, I would be grateful if you could point me to them. I’m also happy to complete an application form if you have one.',
+        '',
+        'Thank you for your time.',
+        '',
+        'Best regards,',
+        ...(sig.length ? sig : [name]),
+      ].join('\n'),
+    };
+  }
+
+  return { IMPORT_FIELDS, importAutoMap, importRows, productCaptureRead, ORIGIN_LABEL, observationsOf, addObservations, historyOf, amazonCandidates, wholesaleFollowUp, parseBought, parseBsr, cleanAmazonList, discoverMerge, cleanApiDiscover, salesPerformance, RETAILERS, whereToBuyLinks, offerDelivered, brandResearchLinks, SUPPLIER_TYPES, SUPPLIER_RESPONSE, SUPPLIER_APPLICATION, SUPPLIER_AMAZON, cleanSupplier, wholesaleEmail, winnerPlan, winnerKey, WIN_STEP, eligibilityOf, ELIG_LABEL, SELLER_CENTRAL_SEARCH, scanProgress, PLAIN_MISSING, stockState, gtinCheckOk, upcEtoA, readBarcode, matchVerdict, autoMatch, dealSheet, salesEstimate, priceStability, winnerAssess, STORE_NAMES, makeBackup, backupProblem, backupSummary, isBackupBrowserKey, finderAssess, finderGroup, cleanRetailRead, retailCode, cleanAmazonRead, amazonSearches, matchConfidence, MATCH_STATUS, retailStatus, retailIssues, addPriceCheck, walmartQueries, walmartLink, retailerLink, retailerOfUrl, retailerSearch, upcItem, merchantName, shippingCost, safeImage, IMAGE_HOSTS, ageDays, isStale, orderPlan, orderTotals, testBuySummary, canonCode, cleanCode, cleanNum, parseDate, buildSupplierRow, deliveredUnitCost, migrateItem, addPriceHistory, sizeKey, sizesDiffer, variantsDiffer, compareDetails, supplierSide, cleanAsin, parsePack, parseSize, tokens, similarity, brandsCompatible, matchOffers, indexProducts, matchSupplierRow, packRatio, maxBuyCost, amazonPrice, itemFromKeepa, productFromItem, uniqCodes, PRICE_NAMES };
 });

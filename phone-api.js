@@ -9,7 +9,7 @@
   window.DEALSHELF_PHONE = true;
   document.documentElement.classList.add('phone-app');
 
-  const STORES = ['amazon-items', 'supplier-lists', 'offers', 'buy-list', 'match-decisions', 'retail-items', 'test-buys'];
+  const STORES = ['amazon-items', 'supplier-lists', 'offers', 'buy-list', 'match-decisions', 'retail-items', 'test-buys', 'discover', 'suppliers'];
   const NEEDS_COMPUTER = 'needs DealShelf running on a computer. On the phone, record the Amazon price and fees you see by hand.';
 
   // ---- tiny IndexedDB key/value store ----
