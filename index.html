@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="dealshelf-version" content="caa9a2873243">
+  <meta name="dealshelf-version" content="9962f782d5e2">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://m.media-amazon.com https://images-na.ssl-images-amazon.com https://i5.walmartimages.com https://target.scene7.com https://images.openfoodfacts.org https://images.openproductsfacts.org https://images.openbeautyfacts.org; connect-src 'self' https://world.openproductsfacts.org https://world.openfoodfacts.org https://world.openbeautyfacts.org; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DealShelf</title>
@@ -51,11 +51,12 @@
 
   <!-- ================= HOME ================= -->
   <main id="tab-home" class="tab-panel home">
-    <section class="hero" id="hero">
+    <div class="hero-pin" id="heroPin">
+    <section class="hero pre" id="hero">
       <div class="hero-ghost" aria-hidden="true">DEALSHELF</div>
       <div class="hero-copy">
         <p class="eyebrow"><span class="dot"></span> Amazon product research · private to this phone</p>
-        <h1 class="hero-title"><span class="ln">Discover smarter.</span> <span class="ln">Source better.</span> <span class="ln">Sell <em>profitably.</em></span></h1>
+        <h1 class="hero-title"><span class="ln"><span>Discover smarter.</span></span> <span class="ln"><span>Source better.</span></span> <span class="ln"><span>Sell <em>profitably.</em></span></span></h1>
         <p class="hero-lede">Discover winning Amazon products, analyze market trends, find reliable suppliers and calculate your real profits — all in one intelligent platform.</p>
         <div class="hero-cta">
           <button type="button" class="primary pill-btn" data-go="discover">Discover Products</button>
@@ -64,11 +65,13 @@
       </div>
       <div class="hero-stage" id="heroStage" aria-hidden="true">
         <div class="stage-glow"></div>
-        <div class="scene" id="heroScene">
-          <div class="box box-a"><div class="f fr"><span class="brandmark">DS</span><span class="lbl">DealShelf</span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"></div><div class="f tp"><i class="tape"></i></div><div class="f bt"></div></div>
-          <div class="box box-b"><div class="f fr"><i class="tape v"></i><span class="code">||| |||| || |</span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"><span class="arrow">↑↑</span></div><div class="f tp"><i class="tape"></i></div><div class="f bt"></div></div>
-          <div class="box box-c"><div class="f fr"><span class="dotlabel"></span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"></div><div class="f tp"></div><div class="f bt"></div></div>
-          <div class="floor-shadow"></div>
+        <div class="stage3d" id="stage3d">
+          <div class="scene" id="heroScene">
+            <div class="floor-shadow" id="floorShadow"></div>
+            <div class="box box-b" id="carton"><div class="f fr"><i class="tape v"></i><span class="code">||| |||| || |</span><span class="ship-label"><b>DEALSHELF</b><i>FRAGILE · THIS SIDE UP</i></span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"><span class="arrow">↑↑</span></div><div class="f bt"></div><div class="flap flap-f"></div><div class="flap flap-b"></div><div class="f inner"></div></div>
+            <div class="box box-a" id="product"><div class="f fr"><span class="brandmark">DS</span><span class="lbl">DealShelf</span><span class="pkg-line"></span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"></div><div class="f tp"></div><div class="f bt"></div></div>
+            <div class="box box-c" id="smallBox"><div class="f fr"><span class="dotlabel"></span></div><div class="f bk"></div><div class="f lt"></div><div class="f rt"></div><div class="f tp"></div><div class="f bt"></div></div>
+          </div>
         </div>
         <div class="float-card fc-chart" data-depth="0.6">
           <div class="fc-head"><span>Price &amp; rank history</span><span class="fc-tag" id="heroChartTag">builds as you collect</span></div>
@@ -78,6 +81,7 @@
       </div>
       <button type="button" class="scroll-cue" data-scrollto="homeFlow" aria-label="Scroll to learn more"><span></span></button>
     </section>
+    </div>
 
     <section class="home-flow" id="homeFlow">
       <div class="flow-sticky">
@@ -144,6 +148,10 @@
           <p class="muted">Check a product to see its details and recorded prices.</p>
         </div>
         <div id="pricesCard" class="card" hidden></div>
+        <div class="card market-card" id="marketCard" hidden>
+          <div class="card-head"><div><h3>Market history</h3><p class="muted small">Dated readings only: prices you recorded, and pages you collected or imported. Hover for each reading’s source and date.</p></div></div>
+          <div id="marketChart"></div>
+        </div>
         <div class="card" id="chartCard" hidden>
           <div class="card-head">
             <h3 id="chartTitle">Price history</h3>
@@ -615,6 +623,10 @@
         </div>
         <button type="button" id="winRefresh" class="ghost">Recalculate</button>
       </div>
+      <div class="win-viewbar">
+        <div class="seg period-seg" role="group" aria-label="Time period"><button type="button" data-wperiod="7">This week</button><button type="button" data-wperiod="30">This month</button><button type="button" data-wperiod="365">This year</button><button type="button" data-wperiod="0" class="active">All time</button></div>
+        <div class="seg view-toggle" role="group" aria-label="Show as"><button type="button" data-wmode="gallery" class="active">Gallery</button><button type="button" data-wmode="table">Table</button></div>
+      </div>
       <div id="winCounts" class="win-counts"></div>
       <div class="win-filters" id="winFilters">
         <label>Search<input id="wq" type="search" placeholder="Name, ASIN, UPC, store"></label>
@@ -651,6 +663,7 @@
       <div id="winShown" class="small muted" aria-live="polite"></div>
     </section>
     <div id="winBody" class="win-body-list"></div>
+    <div id="winStrips"></div>
     <section class="card" id="winHow">
       <details>
         <summary><b>How verification and the score work</b></summary>
@@ -948,6 +961,7 @@
   <script src="./fees.js"></script>
   <script src="./sourcing-core.js"></script>
   <script src="./chart.js"></script>
+  <script src="./history-chart.js"></script>
   <script src="./app.js"></script>
   <script src="./sourcing.js"></script>
   <script src="./product-lookup.js"></script>

@@ -337,9 +337,94 @@
       }).join('')}</tbody></table></div></section>`;
   }
 
+  // ---------- gallery view ----------
+  // Pictures first. Verified deals (every number recorded and checked) are kept apart from candidates, and
+  // unknown values say so instead of showing a number.
+  WN.mode = localStorage.getItem('apd:winMode') === 'table' ? 'table' : 'gallery';
+  WN.period = +(localStorage.getItem('apd:winPeriod') || 0);
+  const inPeriod = (iso) => !WN.period || (iso && Date.now() - Date.parse(iso) <= WN.period * 864e5);
+  const PERIOD_WORD = { 7: 'this week', 30: 'this month', 365: 'this year', 0: 'so far' };
+  const safeUrl = (u) => (u && /^https:\/\//i.test(u) ? u : null);
+  const pic = (src, cls = 'g-img') => (src ? `<img class="${cls}" src="${esc(src)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async">` : `<div class="${cls} noimg">No picture</div>`);
+  const nameOf = (r) => (r.title ? r.title : r.upc ? `Barcode ${r.upc}` : r.asin ? `Amazon listing ${r.asin}` : 'Unnamed product');
+  function storeLink(r) {
+    const u = safeUrl((r.it && r.it.url) || (r.x && r.x.url));
+    if (!r.store) return '';
+    return u ? `<a class="g-store" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(r.store)} ↗</a>` : `<span class="g-store">${esc(r.store)}</span>`;
+  }
+  function dealCard(r, n) {
+    const f = r.fin; const i = WN.shown.indexOf(r);
+    const stCls = r.w.ready ? 'v-confirmed' : !r.w.profitable || r.elig === 'restricted' ? 'v-different' : 'v-uncertain';
+    const sc = r.w.score; const deg = Math.round((sc || 0) * 3.6);
+    return `<article class="gcard deal-card ${r.w.profitable ? '' : 'loss'}">
+      <div class="g-media">${pic(r.image)}<span class="g-rank">${n + 1}</span>
+        <div class="g-score" style="--deg:${deg}deg" title="Winning score out of 100, from recorded data"><b>${sc != null ? sc : '—'}</b></div></div>
+      <div class="g-body">
+        <button type="button" class="g-title linklike" data-wopen="${i}">${esc(nameOf(r))}</button>
+        <div class="g-meta">${storeLink(r)}${r.asin ? `<a href="https://www.amazon.com/dp/${esc(r.asin)}" target="_blank" rel="noopener noreferrer">${esc(r.asin)} ↗</a>` : ''}</div>
+        <div class="g-profit ${signCls(f.profit)}"><span>Net profit / unit</span><b>${money(f.profit)}</b></div>
+        <dl class="g-stats">
+          <div><dt>ROI</dt><dd>${f.roi != null ? pctFmt(f.roi) : na('—')}</dd></div>
+          <div><dt>Margin</dt><dd>${f.margin != null ? pctFmt(f.margin) : na('—')}</dd></div>
+          <div><dt>Cost → Amazon</dt><dd>${money(r.buy)} → ${money(r.sell)}</dd></div>
+          <div><dt>Break-even</dt><dd>${f.breakEven != null ? money(f.breakEven) : na('—')}</dd></div>
+        </dl>
+        <div class="g-tags"><span class="vpill ${stCls}">${esc(r.w.status)}</span>${r.elig === 'eligible' ? '<span class="g-tag pos">Can sell</span>' : r.elig === 'restricted' ? '<span class="g-tag neg">Restricted</span>' : '<span class="g-tag na">Eligibility not checked</span>'}</div>
+      </div>
+      <footer class="g-foot"><button type="button" class="ghost small" data-wdetail="${i}">Details</button><button type="button" class="primary small" data-wact="${i}">${esc(r.plan.next.label)}</button></footer>
+    </article>`;
+  }
+  function candCard(r) {
+    const i = WN.shown.indexOf(r);
+    const miss = r.plan.missing.length ? r.plan.missing : (r.a.warnings || []);
+    return `<article class="gcard cand-card">
+      <div class="g-media small">${pic(r.image)}</div>
+      <div class="g-body">
+        <button type="button" class="g-title linklike" data-wopen="${i}">${esc(nameOf(r))}</button>
+        <div class="g-meta">${storeLink(r)}${r.buy != null ? `<span>cost ${money(r.buy)}</span>` : ''}${r.sell != null ? `<span>Amazon ${money(r.sell)}</span>` : ''}</div>
+        <span class="vpill v-uncertain">${esc(candStatus(r))}</span>
+        ${miss.length ? `<ul class="g-miss">${miss.slice(0, 4).map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+      </div>
+      <footer class="g-foot"><button type="button" class="ghost small" data-wdetail="${i}">Details</button><button type="button" class="primary small" data-wact="${i}">${esc(r.plan.next.label)}</button></footer>
+    </article>`;
+  }
+  function galleryHtml(ver, cand) {
+    const head = (t, n, sub) => `<div class="g-head"><h2>${t} <span class="count">${n}</span></h2>${sub ? `<p class="muted small">${sub}</p>` : ''}</div>`;
+    const verified = ver.length
+      ? head('Verified deals', ver.length, 'Every number recorded and checked: confirmed Amazon match, pack counts, Amazon price, your cost and the fee. Unprofitable ones stay so you don’t buy them.') + `<div class="ggrid">${ver.map(dealCard).join('')}</div>`
+      : head('Verified deals', 0, `No verified deal ${PERIOD_WORD[WN.period]}. A deal is verified once its Amazon match, pack counts, Amazon price, your cost and the Amazon fee are all recorded — the candidates below show what each one still needs.`);
+    const cands = cand.length ? head('Unverified opportunities', cand.length, 'Not verified yet, so no profit or score is shown. Each card says what’s missing; its button is the next step.') + `<div class="ggrid ggrid-cand">${cand.map(candCard).join('')}</div>` : '';
+    return `<section class="g-sec">${verified}</section>${cands ? `<section class="g-sec">${cands}</section>` : ''}`;
+  }
+  // Strips from Amazon lists you collected or imported (Discover). Snapshots, labelled with where and when.
+  function stripsHtml() {
+    const rows = A.discoverRows ? A.discoverRows().filter((r) => inPeriod(r.updatedAt)) : [];
+    const S = [
+      ['Best Sellers', rows.filter((r) => r.lists.has('bestsellers')).sort((a, b) => (a.d.bestseller ? a.d.bestseller.rank : 1e9) - (b.d.bestseller ? b.d.bestseller.rank : 1e9))],
+      ['Movers & Shakers', rows.filter((r) => r.lists.has('movers'))],
+      ['New Releases', rows.filter((r) => r.lists.has('new'))],
+      ['Strong demand', rows.filter((r) => r.sp.monthly >= 1000).sort((a, b) => b.sp.monthly - a.sp.monthly)],
+      ['Lower competition', rows.filter((r) => r.sellersN != null && r.sellersN <= 3)],
+    ].filter(([, l]) => l.length);
+    WN.strip = new Map();
+    if (!S.length) {
+      return `<section class="g-sec strips-empty"><div class="g-head"><h2>Trending on Amazon</h2></div><p class="muted">No Amazon list collected or imported ${PERIOD_WORD[WN.period]}. Best Sellers, Movers &amp; Shakers and New Releases appear here after you collect those pages in Edge (or import a research file). DealShelf doesn’t read Amazon by itself.</p>
+        <button type="button" class="ghost small" data-wgo="discover">Open Discover</button></section>`;
+    }
+    return `<section class="g-sec"><div class="g-head"><h2>Trending on Amazon <span class="muted small">— ${esc(PERIOD_WORD[WN.period])}, from pages you collected or imported</span></h2></div>
+      ${S.map(([t, l]) => `<div class="strip"><h3>${esc(t)} <span class="count">${l.length}</span></h3><div class="strip-row">${l.slice(0, 18).map((r) => { WN.strip.set(r.asin, r); return `<button type="button" class="scard" data-wdisc="${esc(r.asin)}">
+        <span class="s-media">${pic(r.image, 's-img')}${r.d.bestseller && t === 'Best Sellers' ? `<i class="s-rank">#${r.d.bestseller.rank}</i>` : ''}</span>
+        <span class="s-title">${esc(r.title || r.asin)}</span>
+        <span class="s-meta">${r.price != null ? `<b>${money(r.price)}</b>` : '<span class="na">Price not shown</span>'}${r.sp.monthly != null ? ` · ${r.sp.monthly.toLocaleString('en-US')}+ bought/mo` : ''}</span>
+        <span class="s-src">${esc((r.source && r.source.src || 'Collected').replace(/ you collected$/, ''))} · ${esc(ago(r.updatedAt))}</span></button>`; }).join('')}</div></div>`).join('')}</section>`;
+  }
+
   function render() {
     if (!A.Store || !$('#tab-winners')) return;
     if (WN.dirty) build();
+    $('#winStrips').innerHTML = stripsHtml();
+    document.querySelectorAll('[data-wperiod]').forEach((b) => b.classList.toggle('active', +b.dataset.wperiod === WN.period));
+    document.querySelectorAll('[data-wmode]').forEach((b) => b.classList.toggle('active', b.dataset.wmode === WN.mode));
     const all = WN.rows;
     const verified = all.filter((r) => r.verified);
     const counts = { all: all.length, work: all.length - verified.length, verified: verified.length, profitable: verified.filter((r) => r.w.profitable).length, ready: verified.filter((r) => r.w.ready).length };
@@ -347,7 +432,7 @@
     const chip = (key, n, label, cls = '') => `<button type="button" class="win-count ${cls} ${st === key ? 'active' : ''}" data-wchip="${key}"><b>${n}</b><span>${label}</span></button>`;
     $('#winCounts').innerHTML = chip('', counts.all, 'Total products') + chip('work', counts.work, 'Candidates needing work', 'flag') + chip('verified', counts.verified, 'Verified deals') +
       chip('profitable', counts.profitable, 'Profitable verified', 'good') + chip('ready', counts.ready, 'Ready to buy', 'good');
-    const list = filtered();
+    const list = filtered().filter((r) => inPeriod(r.updatedAt));
     const f = SORT[$('#wsort').value] || SORT.profit;
     const ver = list.filter((r) => r.verified).sort((a, b) => f(b) - f(a) || SORT.score(b) - SORT.score(a));
     const cand = list.filter((r) => !r.verified).sort((a, b) => a.plan.missing.length - b.plan.missing.length || SORT.updated(b) - SORT.updated(a));
@@ -365,7 +450,7 @@
         <p>Your products are still saved. The filters above don’t match any of them.</p><div class="win-empty-acts"><button type="button" class="primary" data-wreset>Reset filters</button></div></section>`;
       return;
     }
-    $('#winBody').innerHTML = verifiedTable(ver, WN.shown.length) + candidatesTable(cand);
+    $('#winBody').innerHTML = WN.mode === 'table' ? verifiedTable(ver, WN.shown.length) + candidatesTable(cand) : galleryHtml(ver, cand);
   }
 
   // ---------- events ----------
@@ -395,6 +480,13 @@
     render();
   });
   $('#winReset').addEventListener('click', resetFilters);
+  document.querySelectorAll('[data-wperiod]').forEach((b) => b.addEventListener('click', () => { WN.period = +b.dataset.wperiod; localStorage.setItem('apd:winPeriod', String(WN.period)); render(); }));
+  document.querySelectorAll('[data-wmode]').forEach((b) => b.addEventListener('click', () => { WN.mode = b.dataset.wmode; localStorage.setItem('apd:winMode', WN.mode); render(); }));
+  $('#winStrips').addEventListener('click', (e) => {
+    if (e.target.closest('[data-wgo="discover"]')) { if (A.showWinView) A.showWinView('discover'); return; }
+    const c = e.target.closest('[data-wdisc]'); const r = c && WN.strip && WN.strip.get(c.dataset.wdisc);
+    if (r && A.openProductDetail) A.openProductDetail({ asin: r.asin, title: r.title, image: r.image, brand: r.brand, upc: r.upc, category: r.category, from: 'discover' });
+  });
   FILTER_INPUTS.forEach((s) => $(s).addEventListener('input', render));
   FILTER_SELECTS.concat(['#wsort']).forEach((s) => $(s).addEventListener('change', render));
   $('#winRefresh').addEventListener('click', () => { WN.dirty = true; render(); A.showBanner('My Research recalculated from your latest data.'); });

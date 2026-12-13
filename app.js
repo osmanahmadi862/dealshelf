@@ -541,7 +541,7 @@
     const pc = $('#pricesCard');
     const hist = p.priceHistory || [];
     const keepaHist = !p.manualOnly && p.history && ((p.history.buyBox || []).length || (p.history.amazon || []).length || (p.history.newLowest || []).length);
-    $('#chartCard').hidden = !(keepaHist || hist.length);
+    $('#chartCard').hidden = !keepaHist; // recorded prices are drawn in Market history
     $('#chartTitle').innerHTML = `Price history ${hist.length ? badge('manual') : ''}${keepaHist ? ' ' + badge('keepa') : ''}`;
     renderPriceLog(p);
     if (p.manualOnly) { pc.hidden = true; return; }
@@ -578,9 +578,21 @@
       </tbody></table>${hist.length > 8 ? `<p class="hint">Showing the latest 8 of ${hist.length}.</p>` : ''}</div>`;
   }
 
+  // Market history: price, Best Sellers Rank, list position and ratings from dated readings of this ASIN.
+  function renderMarket(p, r) {
+    const card = $('#marketCard'); if (!card || !window.TrendChart) return;
+    card.hidden = false;
+    const obs = (Store.observations || []).filter((o) => o.asin === p.asin);
+    const rec = (p.priceHistory || []).map((h) => ({ at: h.at, value: h.value, srcLabel: (SRC_LABEL[h.src || 'manual'] || 'Manual') + ' price you recorded' }));
+    window.TrendChart.render($('#marketChart'), window.TrendChart.metricsFrom(obs, rec), {
+      ref: r && r.buyCost && r.breakEven ? { value: r.breakEven, label: 'Your break-even' } : null,
+      empty: 'No dated readings for this product yet. Record the Amazon price you see (above), or collect its Amazon page from Edge — each reading is added here with its date, so the trend builds over time.',
+    });
+  }
   function renderChart(r) {
     const p = S.product;
     if (!p) return;
+    renderMarket(p, r);
     const css = getComputedStyle(document.documentElement);
     const H = p.history || {};
     const mine = (p.priceHistory || []).map((h) => [new Date(h.at).getTime(), h.value, { srcLabel: SRC_LABEL[h.src || 'manual'] || 'Manual', note: h.note || '' }]).filter((x) => isFinite(x[0])).sort((a, b) => a[0] - b[0]);

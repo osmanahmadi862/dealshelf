@@ -208,8 +208,7 @@
   function renderHome() {
     if (!St()) return;
     renderHeroCards(); renderSpark(); renderStats();
-    const h = $('#hero'); if (h) { h.classList.remove('play'); void h.offsetWidth; h.classList.add('play'); }
-    countIn($('#heroCards'));
+    if (I.done) countIn($('#heroCards'));
   }
 
   // ---------------- number animations ----------------
@@ -255,30 +254,132 @@
   const single = $('#tab-single');
   if (single) new MutationObserver(() => { clearTimeout(rt); rt = setTimeout(animateResults, 0); }).observe(single, { childList: true, subtree: true });
 
-  // ---------------- hero motion: mouse parallax + scroll ----------------
-  const stage = $('#heroStage'); const scene = $('#heroScene');
+  // ---------------- hero motion: a scripted flight, landing and opening, then scroll-driven camera ----------------
+  // Modelled on the reference: the page starts empty, the subject flies in from the far distance toward the camera,
+  // lands, and only then does the copy appear. Plain CSS 3D driven from JS (no libraries); per-face lighting is
+  // computed from each side's direction so the carton darkens and brightens as it turns.
+  const stage = $('#heroStage'); const scene = $('#heroScene'); const s3d = $('#stage3d');
+  const carton = $('#carton'); const product = $('#product'); const small = $('#smallBox'); const shadow = $('#floorShadow');
+  const hero = $('#hero');
+  const FACE_N = { fr: [0, 0, 1], bk: [0, 0, -1], lt: [-1, 0, 0], rt: [1, 0, 0], tp: [0, -1, 0], bt: [0, 1, 0] };
+  const LIGHT = (() => { const v = [-0.45, -0.75, 0.55]; const l = Math.hypot(...v); return v.map((x) => x / l); })();
+  const rad = (d) => (d * Math.PI) / 180;
+  const rotX = (a) => { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, c, -s, 0, s, c]; };
+  const rotY = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, 0, s, 0, 1, 0, -s, 0, c]; };
+  const rotZ = (a) => { const c = Math.cos(a), s = Math.sin(a); return [c, -s, 0, s, c, 0, 0, 0, 1]; };
+  const mul = (A, B) => { const o = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o.push(A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]); return o; };
+  const apply = (M, v) => [M[0] * v[0] + M[1] * v[1] + M[2] * v[2], M[3] * v[0] + M[4] * v[1] + M[5] * v[2], M[6] * v[0] + M[7] * v[1] + M[8] * v[2]];
+  // CSS applies rotateX then rotateY then rotateZ from the left, i.e. R = X·Y·Z.
+  const rotOf = (rx, ry, rz) => mul(mul(rotX(rad(rx)), rotY(rad(ry))), rotZ(rad(rz || 0)));
+  function light(box, R) {
+    if (!box) return;
+    for (const f of box.children) {
+      const k = Object.keys(FACE_N).find((n) => f.classList.contains(n)); if (!k) continue;
+      const n = apply(R, FACE_N[k]); const d = n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2];
+      f.style.filter = `brightness(${(0.58 + 0.62 * Math.max(0, d)).toFixed(3)})`;
+    }
+  }
+  // Resting layout (scene units): the carton sits low, the product stands up out of it, a small box beside.
+  const REST = { carton: [0, 95, 0], product: [0, -92, 0], small: [235, 118, 70] };
+  const box3 = (el, x, y, z, rx, ry, rz, sx, sy) => { if (el) el.style.transform = `translate3d(${x}px,${y}px,${z}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg) scale3d(${sx || 1},${sy || 1},1)`; };
+  const flaps = (open) => { // 0 closed .. 1 open
+    const f = carton && carton.querySelector('.flap-f'); const b = carton && carton.querySelector('.flap-b');
+    if (f) f.style.transform = `translateZ(85px) rotateX(${-90 - 150 * open}deg)`;
+    if (b) b.style.transform = `translateZ(-85px) rotateX(${90 + 150 * open}deg)`;
+  };
+  const bez = (p0, p1, p2, p3, t) => { const u = 1 - t; return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3; };
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const ease = { out: (t) => 1 - Math.pow(1 - t, 3), inOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2), back: (t) => { const c = 1.6; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); } };
+  const SCENE_RX = -10; const SCENE_RY = -26;
+  const I = { t0: 0, raf: 0, done: false, last: null };
+  const FLY = 1900; const LAND = 520; const OPEN = 850; const RISE = 950; const TOTAL = FLY + LAND + OPEN + 200;
+  // The intro timeline, t in ms. Returns nothing; positions every element for that moment.
+  function intro(t) {
+    const R0 = rotOf(SCENE_RX, SCENE_RY, 0);
+    // 1) flight: far top-left, tumbling, swoops toward the camera and brakes onto the floor
+    const f = clamp01(t / FLY); const e = ease.inOut(f);
+    // The path is drawn in camera space (left/up/far → toward the viewer → the floor), then turned into the
+    // scene's rotated space so it reads the same from the camera.
+    const RC = rotOf(SCENE_RX, SCENE_RY, 0); const RT = [RC[0], RC[3], RC[6], RC[1], RC[4], RC[7], RC[2], RC[5], RC[8]];
+    const restCam = apply(RC, REST.carton);
+    const cam = [bez(-1500, -700, 120, restCam[0], e), bez(-760, -560, -60, restCam[1], e), bez(-4200, -2000, 560, restCam[2], e)];
+    let [x, y, z] = apply(RT, cam);
+    const spin = Math.pow(1 - e, 1.6);
+    let rx = 70 * spin + Math.sin(f * 9) * 10 * spin; let ry = -300 * spin; let rz = -40 * spin;
+    let sx = 1; let sy = 1;
+    // 2) landing: a short drop, squash and settle
+    const l = clamp01((t - FLY) / LAND);
+    if (t > FLY) { const b = Math.sin(l * Math.PI) * (1 - l); x = REST.carton[0]; y = REST.carton[1] - 16 * b; sy = 1 - 0.07 * Math.sin(l * Math.PI * 2) * (1 - l); sx = 1 + 0.04 * Math.sin(l * Math.PI * 2) * (1 - l); rx = ry = rz = 0; }
+    if (carton) carton.style.opacity = '1';
+    box3(carton, x, y, z, rx, ry, rz, sx, sy);
+    light(carton, mul(R0, rotOf(rx, ry, rz)));
+    // motion blur from speed, shadow from height above the floor
+    if (I.last) { const v = Math.hypot(x - I.last[0], y - I.last[1], (z - I.last[2]) * 0.35); if (s3d) s3d.style.filter = v > 2 ? `blur(${Math.min(5, v * 0.09).toFixed(2)}px)` : ''; }
+    I.last = [x, y, z];
+    if (shadow) { const h = Math.max(0, REST.carton[1] - y); const near = clamp01(e * 1.4); shadow.style.opacity = (near * (0.25 + 0.75 * clamp01(1 - h / 500))).toFixed(3); shadow.style.transform = `translate3d(${x * 0.9}px, 0, ${z}px) rotateX(90deg) translateZ(-60px) scale(${(0.5 + 0.5 * clamp01(1 - h / 600)).toFixed(3)})`; }
+    // 3) the flaps swing open, the product rises out of the carton, the small box slides in
+    const o = ease.out(clamp01((t - FLY - LAND * 0.6) / OPEN));
+    flaps(o);
+    const r = ease.back(clamp01((t - FLY - LAND * 0.6 - OPEN * 0.35) / RISE));
+    const py = REST.carton[1] + (REST.product[1] - REST.carton[1]) * r;
+    if (product) { product.style.opacity = r > 0.02 ? '1' : '0'; box3(product, 0, py, 0, 0, -18 * (1 - r), 0); light(product, mul(R0, rotOf(0, -18 * (1 - r), 0))); }
+    const sm = ease.out(clamp01((t - FLY - LAND) / 900));
+    if (small) { small.style.opacity = sm > 0.01 ? '1' : '0'; box3(small, REST.small[0] + 260 * (1 - sm), REST.small[1], REST.small[2], 0, -28 - 60 * (1 - sm), 0); light(small, mul(R0, rotOf(0, -28 - 60 * (1 - sm), 0))); }
+    if (t >= FLY + LAND * 0.4 && hero && !hero.classList.contains('landed')) land();
+  }
+  function land() { hero.classList.remove('pre'); hero.classList.add('landed'); countIn($('#heroCards')); }
+  function finishIntro() {
+    I.done = true; cancelAnimationFrame(I.raf); I.raf = 0;
+    if (s3d) s3d.style.filter = '';
+    intro(TOTAL + 1000);
+    if (hero && !hero.classList.contains('landed')) land();
+    kick();
+  }
+  function playIntro() {
+    if (!hero || reduce()) { finishIntro(); return; }
+    hero.classList.add('pre'); hero.classList.remove('landed');
+    I.done = false; I.last = null; I.t0 = performance.now();
+    const step = (now) => {
+      const t = now - I.t0;
+      intro(t);
+      if (I.t0 === Infinity) return;
+      if (t < TOTAL) I.raf = requestAnimationFrame(step); else finishIntro();
+    };
+    I.raf = requestAnimationFrame(step);
+    // If the window isn't drawing (in the background), don't leave the page empty.
+    setTimeout(() => { if (!I.done && I.t0 !== Infinity && performance.now() - I.t0 > TOTAL + 400) finishIntro(); }, TOTAL + 600);
+  }
+  A.replayHomeIntro = playIntro;
+  // Draws one moment of the intro (used to check the animation frame by frame).
+  A.homeIntroAt = (t) => { cancelAnimationFrame(I.raf); I.raf = 0; I.done = false; I.last = null; I.t0 = Infinity; hero.classList.add('pre'); hero.classList.remove('landed'); intro(t); };
+
+  // After the landing: the camera follows the mouse a little and scroll turns the scene while the hero is pinned.
   let mx = 0; let my = 0; let cx = 0; let cy = 0; let raf = 0; let sy = 0;
   function frame() {
     raf = 0;
     const home = $('#tab-home');
-    if (!home || home.hidden || reduce()) return;
+    if (!home || home.hidden || !I.done) return;
     cx += (mx - cx) * 0.08; cy += (my - cy) * 0.08;
     const vh = window.innerHeight || 800;
-    const p = Math.min(1.4, sy / vh); // 0 at top, 1 after one screen
-    if (scene) scene.style.transform = `translate3d(${cx * 18}px, ${cy * 14 - p * 60}px, 0) rotateX(${-8 + cy * -6 + p * 14}deg) rotateY(${-24 + cx * 16 + p * 70}deg) scale(${(window.innerWidth <= 640 ? 0.62 : 1) * (1 - p * 0.12)})`;
+    const pin = $('#heroPin');
+    const span = pin ? Math.max(1, pin.offsetHeight - vh) : vh;
+    const p = reduce() ? 0 : clamp01(sy / span); // 0 at the top, 1 when the pinned part has scrolled by
+    const small2 = window.innerWidth <= 640 ? 0.62 : 1;
+    const rx = SCENE_RX + cy * -5 + p * 14; const ry = SCENE_RY + cx * 12 + p * 62;
+    if (scene) scene.style.transform = `translate3d(${cx * 16 - p * 260}px, ${cy * 12 - p * 20}px, ${p * 220}px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${small2 * (1 + p * 0.12)})`;
+    const R0 = rotOf(rx, ry, 0);
+    light(carton, R0); light(product, R0); light(small, mul(R0, rotOf(0, -28, 0)));
     $$('.float-card', stage).forEach((c) => {
       const d = parseFloat(c.dataset.depth) || 1;
-      c.style.transform = `translate3d(${cx * 26 * d}px, ${cy * 20 * d - p * 90 * d}px, 0) rotateY(${cx * 6}deg) rotateX(${-cy * 6}deg)`;
-      c.style.opacity = String(Math.max(0, 1 - p * 0.9));
+      c.style.transform = `translate3d(${cx * 24 * d + p * 140 * d * (c.classList.contains('fc-m0') || c.classList.contains('fc-m1') ? 1 : -1)}px, ${cy * 18 * d - p * 70 * d}px, 0)`;
+      c.style.opacity = String(Math.max(0, 1 - p * 1.4));
     });
-    const ghost = $('.hero-ghost'); if (ghost) ghost.style.transform = `translate3d(${-cx * 30}px, ${p * 120}px, 0)`;
-    const copy = $('.hero-copy'); if (copy) { copy.style.transform = `translate3d(0, ${p * -40}px, 0)`; copy.style.opacity = String(Math.max(0, 1 - p * 1.1)); }
-    // Scroll story progress
+    const ghost = $('.hero-ghost'); if (ghost) ghost.style.transform = `translate3d(${-cx * 26 - p * 260}px, ${p * 40}px, 0)`;
+    const copy = $('.hero-copy'); if (copy) { copy.style.transform = `translate3d(${-p * 120}px, ${-p * 30}px, 0)`; copy.style.opacity = String(Math.max(0, 1 - p * 1.6)); }
     const flow = $('#homeFlow'); const bar = $('#flowBar');
     if (flow && bar) {
       const r = flow.getBoundingClientRect();
-      const k = Math.max(0, Math.min(1, (vh * 0.6 - r.top) / Math.max(1, r.height - vh * 0.3)));
-      bar.style.transform = `scaleX(${k})`;
+      bar.style.transform = `scaleX(${clamp01((vh * 0.6 - r.top) / Math.max(1, r.height - vh * 0.3))})`;
       $$('.flow-step', flow).forEach((s) => { const rr = s.getBoundingClientRect(); s.classList.toggle('lit', rr.top < vh * 0.62 && rr.bottom > vh * 0.2); });
     }
     if (Math.abs(mx - cx) > 0.001 || Math.abs(my - cy) > 0.001) raf = requestAnimationFrame(frame);
@@ -286,11 +387,14 @@
   const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
   window.addEventListener('mousemove', (e) => { mx = (e.clientX / window.innerWidth) * 2 - 1; my = (e.clientY / window.innerHeight) * 2 - 1; kick(); }, { passive: true });
   window.addEventListener('scroll', () => { sy = window.scrollY || 0; kick(); }, { passive: true });
-  document.addEventListener('apd:tab', () => { sy = window.scrollY || 0; kick(); });
+  window.addEventListener('resize', kick, { passive: true });
+  document.addEventListener('apd:tab', (e) => { sy = window.scrollY || 0; if (e.detail === 'home' && !I.done && !I.raf) finishIntro(); kick(); });
 
   // ---------------- start ----------------
   (A.storeReady || Promise.resolve()).then(() => {
-    renderHome(); syncNav(); kick();
+    renderHome(); syncNav();
+    // The flight plays when DealShelf opens on Home; returning to Home later shows the settled scene.
+    if (!$('#tab-home').hidden) playIntro(); else finishIntro();
     let t = null;
     document.addEventListener('apd:store', () => { clearTimeout(t); t = setTimeout(() => { if (!$('#tab-home').hidden) { renderHeroCards(); renderSpark(); renderStats(); } }, 300); });
   });

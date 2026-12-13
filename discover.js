@@ -515,6 +515,8 @@
   ['apd:store', 'apd:settings', 'apd:eligibility'].forEach((ev) => document.addEventListener(ev, () => { clearTimeout(tm); tm = setTimeout(render, 200); }));
   document.addEventListener('apd:tab', (e) => { if (e.detail === 'winners') showView(localStorage.getItem('apd:winView') || 'research'); });
   A.receiveDiscover = receiveDiscover;
+  // Every Discover product as a display row, with which Amazon lists it was seen on (for the Winning gallery).
+  A.discoverRows = () => (St().discover || []).map((d) => { const r = rowOf(d); r.lists = listTypes(r); r.sellersN = sellersOf(r); return r; });
   A.discoverRow = (asin) => { const d = (St().discover || []).find((x) => x.asin === asin); return d ? rowOf(d) : null; };
   A.showWinView = showView;
 })();

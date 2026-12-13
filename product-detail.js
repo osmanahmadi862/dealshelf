@@ -41,19 +41,40 @@
   }
 
   // ---------- sections ----------
+  // Key figures with their status. A value appears only when DealShelf has it; otherwise it says Unavailable.
+  function figures(g) {
+    const stale = (at) => at && Date.now() - Date.parse(at) > (A.settings().staleDays || 7) * 864e5;
+    const tag = (v, at, kind) => (v == null ? pill('unavailable') : kind ? pill(kind) : pill(stale(at) ? 'outdated' : 'verified'));
+    const ap = g.p && Core.amazonPrice ? Core.amazonPrice(g.p) : null;
+    const price = ap && ap.value != null ? { v: money(ap.value), at: ap.checkedAt, src: 'Recorded Amazon price' } : g.disc && g.disc.price != null ? { v: money(g.disc.price), at: g.disc.priceAt || g.disc.updatedAt, src: 'Page you collected' } : null;
+    const bsr = g.disc && g.disc.bsr ? { v: '#' + g.disc.bsr.rank.toLocaleString('en-US'), at: g.disc.updatedAt, src: g.disc.bsr.category || 'Amazon' } : null;
+    const sales = g.disc && g.disc.sp && g.disc.sp.monthly != null ? { v: g.disc.sp.monthly.toLocaleString('en-US') + '+ / mo', at: g.disc.updatedAt, src: g.disc.d && g.disc.d.bought || (g.disc.it && g.disc.it.amazonPage && g.disc.it.amazonPage.bought) ? 'Amazon “bought in past month” (a minimum)' : 'Keepa monthly sold' } : null;
+    const r = g.r; const fin = r && r.verified && r.fin ? r.fin : null;
+    const cells = [
+      ['Amazon price', price], ['Best Sellers Rank', bsr], ['Monthly sales', sales],
+      ['Net profit / unit', fin ? { v: money(fin.profit), at: r.updatedAt, src: 'Your verified deal', cls: fin.profit >= 0 ? 'pos' : 'neg' } : null],
+      ['ROI', fin && fin.roi != null ? { v: pctFmt(fin.roi), at: r.updatedAt, src: 'Your verified deal' } : null],
+    ];
+    return `<div class="pd-figs">${cells.map(([k, c]) => `<div class="pd-fig"><span class="pd-k">${k}</span>${c ? `<b class="${c.cls || ''}">${esc(c.v)}</b>` : '<b class="na">Unavailable</b>'}
+      <span class="pd-s">${c ? esc(c.src) + (c.at ? ' · ' + esc(ago(c.at)) : '') : k === 'Net profit / unit' || k === 'ROI' ? 'Needs a verified deal' : 'Not collected yet'}</span>${c ? tag(c.v, c.at) : ''}</div>`).join('')}</div>`;
+  }
   function overview(g) {
     const img = g.image ? `<img class="pd-img" src="${esc(g.image)}" alt="" referrerpolicy="no-referrer">` : '<div class="pd-img noimg">No picture</div>';
+    const chips = [
+      g.asin ? `<a class="pd-chip" href="https://www.amazon.com/dp/${esc(g.asin)}" target="_blank" rel="noopener noreferrer">ASIN ${esc(g.asin)} ↗</a>` : '<span class="pd-chip na">No Amazon listing linked</span>',
+      g.upcs.length ? `<span class="pd-chip">UPC ${g.upcs.map(esc).join(', ')}</span>` : '<span class="pd-chip na">UPC unknown</span>',
+      g.category ? `<span class="pd-chip">${esc(g.category)}</span>` : '',
+      g.pack ? `<span class="pd-chip">Pack of ${esc(g.pack)}</span>` : '<span class="pd-chip na">Pack quantity unknown</span>',
+    ].filter(Boolean).join('');
     const rowsKV = [
-      ['Brand', g.brand ? esc(g.brand) : na('Unknown — send the Amazon product page from Edge')],
-      ['ASIN', g.asin ? extLink('https://www.amazon.com/dp/' + g.asin, g.asin) : na('No Amazon listing linked')],
-      ['UPC / EAN', g.upcs.length ? g.upcs.map(esc).join(', ') : na('Unknown')],
-      ['Category', g.category ? esc(g.category) : na('Unknown')],
       ['Model', g.model ? esc(g.model) : na('Not shown')],
       ['Size · color', [g.size, g.color].filter(Boolean).map(esc).join(' · ') || na('Not shown')],
-      ['Pack quantity', g.pack ? esc(g.pack) : na('Unknown')],
     ];
-    return `<div class="pd-over">${img}<div><h2 class="pd-title">${esc(g.title || (g.asin ? 'Amazon listing ' + g.asin : 'Product'))}</h2>
-      <dl class="pd-kv">${rowsKV.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></div>`;
+    return `<div class="pd-over"><div class="pd-media">${img}</div><div class="pd-head">
+      <div class="pd-brand">${g.brand ? esc(g.brand) : na('Brand unknown — send the Amazon page from Edge')}</div>
+      <h2 class="pd-title">${esc(g.title || (g.asin ? 'Amazon listing ' + g.asin : 'Product'))}</h2>
+      <div class="pd-chips">${chips}</div>
+      <dl class="pd-kv">${rowsKV.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></div>${figures(g)}`;
   }
   function salesSection(g) {
     const sp = g.disc ? g.disc.sp : Core.salesPerformance({
@@ -306,13 +327,15 @@
     if (h.listRank) ch.push(`Best Sellers list position #${h.listRank.first} → #${h.listRank.last}`);
     if (h.reviews) ch.push(`Ratings ${h.reviews.first.toLocaleString('en-US')} → ${h.reviews.last.toLocaleString('en-US')} (+${(h.reviews.last - h.reviews.first).toLocaleString('en-US')})`);
     const c = (v, f) => (v == null ? '<span class="na">—</span>' : f ? f(v) : esc(v));
-    return `<section class="pd-sec"><h3>History <span class="muted small">— ${h.obs.length} dated reading${h.obs.length === 1 ? '' : 's'}</span></h3>
+    return `<section class="pd-sec" id="pd-history"><h3>History <span class="muted small">— ${h.obs.length} dated reading${h.obs.length === 1 ? '' : 's'}</span></h3>
+      <div class="pd-chart" id="pdChart"></div>
+      <details class="pd-readings"><summary>All readings</summary>
       ${ch.length ? `<p class="small">${ch.join(' · ')}</p>` : '<p class="small muted">Collect or import this product again later to see how its price and rank change.</p>'}
       <div class="table-wrap"><table class="data pd-table small"><thead><tr><th>When</th><th>Source</th><th class="num">Price</th><th class="num">List #</th><th class="num">BSR</th><th class="num">Rating</th><th class="num">Ratings</th><th class="num">Bought / est.</th></tr></thead><tbody>
       ${h.obs.slice(0, 25).map((o) => `<tr><td>${esc(new Date(o.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}</td><td>${esc(o.src)}<span class="sub">${esc(Core.ORIGIN_LABEL[o.origin] || '')}</span></td>
         <td class="num">${c(o.price, money)}</td><td class="num">${c(o.listRank, (v) => '#' + v)}</td><td class="num">${c(o.bsr, (v) => '#' + v.toLocaleString('en-US'))}${o.bsrCategory ? `<span class="sub">${esc(o.bsrCategory)}</span>` : ''}</td>
         <td class="num">${c(o.rating)}</td><td class="num">${c(o.reviews, (v) => v.toLocaleString('en-US'))}</td><td class="num">${o.bought != null ? esc(o.bought.toLocaleString('en-US')) + '+ bought' : o.estSales != null ? esc(o.estSales.toLocaleString('en-US')) + ' est. (file)' : c(null)}</td></tr>`).join('')}
-      </tbody></table></div>${h.obs.length > 25 ? `<p class="small muted">Showing the newest 25 of ${h.obs.length}.</p>` : ''}</section>`;
+      </tbody></table></div>${h.obs.length > 25 ? `<p class="small muted">Showing the newest 25 of ${h.obs.length}.</p>` : ''}</details></section>`;
   }
 
   // ---------- possible Amazon listings for your retailer or scanned product ----------
@@ -351,6 +374,19 @@
       `<div class="pd-explain small">A <b>best seller</b> sells a lot on Amazon. A <b>resale opportunity</b> also needs a supplier price low enough after Amazon’s fees, permission to sell the brand, and room among the other sellers. DealShelf shows them separately.</div>` +
       listingsSection(g) + salesSection(g) + historySection(g) + resaleSection(g) + matchSection(g) + wtbSection(g) + brandSection(g) + supplierSection(g) + footer(g);
     calcOut();
+    // Section navigation, built from the sections this product has.
+    const body = $('#pdBody');
+    const secs = [...body.querySelectorAll('.pd-sec > h3')];
+    secs.forEach((h, i) => { h.parentElement.id = h.parentElement.id || 'pdsec' + i; });
+    const nav = document.createElement('nav'); nav.className = 'pd-nav'; nav.setAttribute('aria-label', 'Sections');
+    nav.innerHTML = secs.map((h) => `<button type="button" data-pdnav="${h.parentElement.id}">${esc((h.firstChild && h.firstChild.textContent || h.textContent).trim())}</button>`).join('');
+    const figs = body.querySelector('.pd-figs'); if (figs && secs.length) figs.after(nav);
+    nav.addEventListener('click', (e) => { const b = e.target.closest('[data-pdnav]'); const t = b && document.getElementById(b.dataset.pdnav); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    const pc = $('#pdChart');
+    if (pc && window.TrendChart && g.asin) {
+      const rec = ((g.p && g.p.priceHistory) || []).map((h) => ({ at: h.at, value: h.value, srcLabel: 'Price you recorded' }));
+      window.TrendChart.render(pc, window.TrendChart.metricsFrom(Core.historyOf(St().observations, g.asin).obs, rec));
+    }
   }
   function open(q) {
     P.cur = q || {};

@@ -237,6 +237,7 @@
       ${newer ? `<div class="warn">A newer Amazon price is recorded (${money(cur.value)}, ${esc(fmtTime(cur.checkedAt))}). Click <b>Recalculate</b> to use it.</div>` : ''}
       <div class="deal-nums">${nums.map(([k, val, sub]) => `<div><div class="k">${k}</div><div class="v">${val}</div><div class="cost-sub">${sub}</div></div>`).join('')}</div>
       ${orderBlock(e, c, o, pl, budget)}
+      <details class="deal-more"${e.status === 'review' && !allChecked ? ' open' : ''}><summary><span>Before you buy</span><span class="deal-progress"><i style="--p:${Math.round(100 * CHECKS.filter(([k]) => k !== 'eligible' && e.checks && e.checks[k]).length / Math.max(1, CHECKS.filter(([k]) => k !== 'eligible').length))}%"></i></span><span class="muted small">${CHECKS.filter(([k]) => k !== 'eligible' && e.checks && e.checks[k]).length} of ${CHECKS.filter(([k]) => k !== 'eligible').length} checked · update prices</span></summary>
       <div class="deal-grid">
         <div class="checklist">
           <h4>Before you buy ${allChecked ? '<span class="ok-tag">All checked</span>' : ''}</h4>
@@ -255,7 +256,7 @@
           </div>
           <p class="hint">A changed Amazon price is saved to its price history with today's time; a changed supplier price is labelled Manual.</p>
         </div>
-      </div>
+      </div></details>
       <div class="row" style="margin-top:8px">
         <button data-act="deal">Open in Deal Check</button>
         <button data-act="testbuy" title="Record a small test purchase and track its real sales">Record a test buy</button>

@@ -1154,7 +1154,9 @@
         if (showRank) rank++;
         const sell = sellOf(x);
         const p = x.p;
-        const img = p && p.image ? `<img class="thumb" src="${esc(p.image)}" alt="" referrerpolicy="no-referrer">` : '<span class="thumb noimg" title="No picture recorded">No image</span>';
+        const ri = x.kind === 'retail' ? (Store.retail || []).find((r) => r.id === x.retailId) : null;
+        const picSrc = (p && p.image) || (ri && Core.safeImage(ri.image)) || (x.asin && Store.items[x.asin] && Store.items[x.asin].image) || null;
+        const img = picSrc ? `<img class="thumb" src="${esc(picSrc)}" alt="" referrerpolicy="no-referrer">` : '<span class="thumb noimg" title="No picture recorded">No image</span>';
         const amz = x.asin ? `<a href="https://www.amazon.com/dp/${esc(x.asin)}" target="_blank" rel="noopener noreferrer">${esc(x.asin)} ↗</a>` : '<span class="missing-txt">No Amazon listing linked</span>';
         const product = `<div class="prod-cell">${img}<span class="t"><span class="pname">${esc(x.title || 'No title recorded')}</span>
           <span class="sub">${esc([x.brand, x.size, x.pack ? 'pack ' + x.pack : x.rowPack ? 'pack ' + x.rowPack : ''].filter(Boolean).join(' · '))}</span>
