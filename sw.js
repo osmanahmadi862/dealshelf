@@ -4,7 +4,7 @@
 // installed and the phone keeps the working copy it has. Only this cache storage is touched: the data saved
 // on the phone (IndexedDB and settings) is never read or deleted here.
 'use strict';
-const VERSION = '9962f782d5e2';
+const VERSION = '94350f086956';
 const CACHE = 'dealshelf-' + VERSION;
 const FILES = [
  "./",

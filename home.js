@@ -137,14 +137,31 @@
   }
 
   // ---------------- home: real data only ----------------
+  // Hero products: only Amazon's own Best Sellers list, as you last collected it (Movers & Shakers and New Releases
+  // are left out). The newest collected list wins; within it the lowest ranks come first, so #1 sits on top.
+  // Nothing here is guessed: with no collected list the card says how to collect one.
+  const isMainList = (b) => b && b.rank && !/movers|new-releases/i.test(b.url || '') && !/movers|new release/i.test(b.src || '');
   function heroProducts() {
-    const out = [];
-    for (const d of (St().discover || [])) if (d.image && d.title) out.push({ title: d.title, image: d.image, price: d.price, at: d.priceAt || d.updatedAt, src: (d.seen && d.seen[0] && d.seen[0].src) || 'Collected', rank: d.bestseller ? d.bestseller.rank : null });
-    let rows = [];
-    try { rows = A.winnersData ? A.winnersData() : []; } catch { rows = []; }
-    for (const r of rows) if (r.image && r.title && !out.some((o) => o.title === r.title)) out.push({ title: r.title, image: r.image, price: r.sell != null ? r.sell : null, at: r.updatedAt, src: r.sell != null ? 'Your recorded Amazon price' : 'My Research', rank: null });
-    return out.slice(0, 3);
+    const list = (St().discover || []).filter((d) => isMainList(d.bestseller));
+    if (!list.length) return [];
+    const day = (d) => String(d.bestseller.at || '').slice(0, 10);
+    const newest = list.reduce((m, d) => (day(d) > m ? day(d) : m), '');
+    const today = list.filter((d) => day(d) === newest);
+    // Prefer the list (category) that holds the newest #1; fall back to the lowest rank collected that day.
+    today.sort((a, b) => a.bestseller.rank - b.bestseller.rank || String(b.bestseller.at).localeCompare(String(a.bestseller.at)));
+    const cat = today[0].bestseller.category || null;
+    return today.filter((d) => (d.bestseller.category || null) === cat && d.title).slice(0, 3)
+      .map((d) => ({ asin: d.asin, title: d.title, image: d.image || null, price: d.price, rank: d.bestseller.rank, category: cat, at: d.bestseller.at }));
   }
+  function agoShort(iso) {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (!isFinite(s)) return '';
+    if (s < 3600) return 'collected just now';
+    if (s < 86400) return 'collected ' + Math.round(s / 3600) + ' h ago';
+    const d = Math.round(s / 86400);
+    return 'collected ' + d + (d === 1 ? ' day' : ' days') + ' ago';
+  }
+  A.heroProducts = heroProducts;
   function researchFin() {
     try { return (A.winnersData ? A.winnersData() : []).filter((r) => r.fin && r.fin.profit != null && r.fin.roi != null).sort((a, b) => b.fin.profit - a.fin.profit)[0] || null; } catch { return null; }
   }
@@ -152,9 +169,10 @@
   function renderHeroCards() {
     const box = $('#heroCards'); if (!box) return;
     const ps = heroProducts(); const f = researchFin();
-    const cards = ps.map((p, i) => `<div class="float-card fc-prod fc-p${i}" data-depth="${(0.9 + i * 0.35).toFixed(2)}">
-      <img src="${esc(p.image)}" alt="" referrerpolicy="no-referrer" loading="lazy"><div><div class="fc-title">${esc(short(p.title, 46))}</div>
-      <div class="fc-meta">${p.price != null ? `<b>${money(p.price)}</b>` : ''}${p.rank ? ` · #${p.rank} Best Sellers` : ''}</div><div class="fc-src">${esc(p.src.replace(/ you collected$/, ''))}</div></div></div>`);
+    const stale = ps.length && (Date.now() - new Date(ps[0].at).getTime()) > 86400000;
+    const cards = ps.map((p, i) => `<div class="float-card fc-prod fc-p${i}${i === 0 ? ' fc-top' : ''}" data-depth="${(0.9 + i * 0.35).toFixed(2)}" data-hasin="${esc(p.asin)}" role="button" tabindex="0" title="Open this product">
+      ${p.image ? `<img src="${esc(p.image)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : '<span class="fc-ph"></span>'}<div>${i === 0 ? `<div class="fc-badge">#${p.rank} Amazon Best Seller</div>` : ''}<div class="fc-title">${esc(short(p.title, 46))}</div>
+      <div class="fc-meta">${p.price != null ? `<b>${money(p.price)}</b> · ` : ''}#${p.rank}${p.category ? ' in ' + esc(short(p.category, 22)) : ''}</div><div class="fc-src">${i === 0 ? esc(agoShort(p.at)) + (stale ? ' · collect today’s list to update' : '') : 'Amazon Best Sellers'}</div></div></div>`);
     if (f) {
       cards.push(`<div class="float-card fc-metric fc-m0" data-depth="1.4"><span class="fc-k">Profit / unit</span><b class="fc-v" data-count="${f.fin.profit}" data-fmt="money">${money(f.fin.profit)}</b><span class="fc-src">${esc(short(f.title || f.asin || 'Your deal', 28))}</span></div>`);
       cards.push(`<div class="float-card fc-metric fc-m1" data-depth="1.1"><span class="fc-k">ROI</span><b class="fc-v" data-count="${f.fin.roi}" data-fmt="pct">${Math.round(f.fin.roi)}%</b><span class="fc-src">from your Deal Check</span></div>`);
@@ -163,8 +181,13 @@
       cards.push('<div class="float-card fc-metric fc-m0" data-depth="1.4"><span class="fc-k">Profit · ROI · Margin</span><b class="fc-v fc-empty">From your real costs</b><span class="fc-src">Deal Check</span></div>');
       cards.push('<div class="float-card fc-metric fc-m1" data-depth="1.1"><span class="fc-k">Best Sellers Rank</span><b class="fc-v fc-empty">From pages you collect</b><span class="fc-src">Discover</span></div>');
     }
-    if (!ps.length) cards.push('<div class="float-card fc-prod fc-p0 fc-ghost" data-depth="0.9"><span class="fc-ph"></span><div><div class="fc-title">Your collected products appear here</div><div class="fc-src">Collect a Best Sellers page in Edge</div></div></div>');
+    if (!ps.length) cards.push('<div class="float-card fc-prod fc-p0 fc-ghost" data-depth="0.9"><span class="fc-ph"></span><div><div class="fc-badge">#1 Amazon Best Seller</div><div class="fc-title">Shows here once you collect today’s list</div><div class="fc-src">Open amazon.com/Best-Sellers in Edge → right-click → Collect this Amazon list</div></div></div>');
     box.innerHTML = cards.join('');
+    $$('[data-hasin]', box).forEach((c) => {
+      const open = () => { const r = A.discoverRow && A.discoverRow(c.dataset.hasin); if (A.openProductDetail) A.openProductDetail({ asin: c.dataset.hasin, title: r && r.title, image: r && r.image, brand: r && r.brand, category: r && r.category, from: 'discover' }); };
+      c.addEventListener('click', open);
+      c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
   }
   // Price line: a real product's recorded prices when there are 3+ readings; otherwise a plain decorative line with no values.
   function renderSpark() {
